@@ -1,0 +1,7 @@
+{
+    "files.associations": {
+        "lighteffects.h": "c",
+        "main.h": "c",
+        "ws2812b.h": "c"
+    }
+}
