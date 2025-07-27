@@ -259,7 +259,7 @@ void LightEffect_System_Init_Strip(uint8_t strip_id, LightEffect_State *fade_in,
  *   EFFECT_RUNNING —— 动画未完成
  *   EFFECT_COMPLETE —— 动画已完成
  */
-uint8_t LightEffect_SequentialFadeIn_Strip(WS2812B_Strip_t *strip, LightEffect_SequentialFade_Param_t *param) {
+void LightEffect_SequentialFadeIn_Strip(Strip_t *strip, LightEffect_Param_t *param) {
     // 非阻塞顺序渐亮动画推进函数
     // 每次调用只推进当前LED的一个渐变步，所有状态封装在param->state
     // 返回EFFECT_RUNNING或EFFECT_COMPLETE
@@ -267,43 +267,66 @@ uint8_t LightEffect_SequentialFadeIn_Strip(WS2812B_Strip_t *strip, LightEffect_S
     uint16_t led_count = strip->led_count;
     // 1. 首次运行初始化
     if (!param->state.is_running) {
-        param->state.is_running = 1;
-        // --- 新增：根据方向设置起始点 ---
-        if (param->state.direction == LE_DIR_RIGHT_TO_LEFT) {
-            param->state.current_led = strip->led_count - 1; // 从最后一个灯珠开始
+        // 1. 计算基础动画步数
+        uint32_t base_total_steps = param->fade_time / SYSTEM_TICK_MS;
+        if (base_total_steps == 0) base_total_steps = 1;
+
+        // 2. 应用HMI速度控制
+        if (strip->strip_id < STRIP_COUNT) {
+            volatile Strip_HMI_State_t *hmi_state = &g_hmi_states[strip->strip_id];
+            // 速度值越大，乘数越小，最终步数越少，动画越快
+            param->state.total_steps = base_total_steps * (256 - hmi_state->speed) / 256;
         } else {
-            param->state.current_led = 0; // 其他方向从第一个灯珠开始
+            param->state.total_steps = base_total_steps;
         }
+
+        // 3. 确保步数至少为1
+        if (param->state.total_steps < 1) param->state.total_steps = 1;
+
+        param->state.is_running = 1;
+        param->state.led_index = 0;
         param->state.step_count = 0;
-        param->state.total_steps = param->fade_time / SYSTEM_TICK_MS;
-        if (param->state.total_steps == 0) param->state.total_steps = 1;
+        
         // 清空灯带，保证动画起点一致
         LightEffect_AllOff_Strip(strip->strip_id);
     }
     // 2. 判断是否所有LED已完成
-    if (param->state.current_led >= led_count || param->state.current_led == 0xFF) {
+    if (param->state.led_index >= led_count || param->state.led_index == 0xFF) {
         param->state.is_running = 0;
-        return EFFECT_COMPLETE;
+        return;
     }
     // 3. 计算当前LED的颜色值（线性渐变）
     uint8_t r = (param->target_color_in.r * param->state.step_count) / param->state.total_steps;
     uint8_t g = (param->target_color_in.g * param->state.step_count) / param->state.total_steps;
     uint8_t b = (param->target_color_in.b * param->state.step_count) / param->state.total_steps;
+    
+    if (strip->strip_id < STRIP_COUNT) {
+        volatile Strip_HMI_State_t *hmi_state = &g_hmi_states[strip->strip_id];
+        
+        if (!hmi_state->is_on) {
+            r = 0; g = 0; b = 0;
+        } else {
+            r = (uint32_t)r * hmi_state->brightness / 255;
+            g = (uint32_t)g * hmi_state->brightness / 255;
+            b = (uint32_t)b * hmi_state->brightness / 255;
+        }
+    }
+
     // 4. 刷新当前LED
-    WS2812B_SetStripPixelColor(strip->strip_id, param->state.current_led, r, g, b);
+    WS2812B_SetStripPixelColor(strip->strip_id, param->state.led_index, r, g, b);
     WS2812B_UpdateStrip(strip->strip_id);
     // 5. 推进步数
     param->state.step_count++;
     // 6. 判断当前LED是否渐变完成
-    if (param->state.step_count > param->state.total_steps) {
-        // 最终设为目标色
-        WS2812B_SetStripPixelColor(strip->strip_id, param->state.current_led, param->target_color_in.r, param->target_color_in.g, param->target_color_in.b);
-        WS2812B_UpdateStrip(strip->strip_id);
-        // 切换到下一个LED
-        param->state.current_led = LightEffect_GetNextLED(strip, param->state.current_led, param->state.direction);
-        param->state.step_count = 0;
+    if (param->state.step_count < param->state.total_steps) {
+        return;
     }
-    return EFFECT_RUNNING;
+    // 7. 最终设为目标色
+    WS2812B_SetStripPixelColor(strip->strip_id, param->state.led_index, param->target_color_in.r, param->target_color_in.g, param->target_color_in.b);
+    WS2812B_UpdateStrip(strip->strip_id);
+    // 8. 切换到下一个LED
+    param->state.led_index = LightEffect_GetNextLED(strip, param->state.led_index, param->state.direction);
+    param->state.step_count = 0;
 }
 
 /**
@@ -315,7 +338,7 @@ uint8_t LightEffect_SequentialFadeIn_Strip(WS2812B_Strip_t *strip, LightEffect_S
  *   EFFECT_RUNNING —— 动画未完成
  *   EFFECT_COMPLETE —— 动画已完成
  */
-uint8_t LightEffect_SequentialFadeOut_Strip(WS2812B_Strip_t *strip, LightEffect_SequentialFade_Param_t *param) {
+void LightEffect_SequentialFadeOut_Strip(Strip_t *strip, LightEffect_Param_t *param) {
     // 非阻塞顺序渐灭动画推进函数
     // 每次调用只推进当前LED的一个渐变步，所有状态封装在param->state
     // 返回EFFECT_RUNNING或EFFECT_COMPLETE
@@ -323,41 +346,64 @@ uint8_t LightEffect_SequentialFadeOut_Strip(WS2812B_Strip_t *strip, LightEffect_
     uint16_t led_count = strip->led_count;
     // 1. 首次运行初始化
     if (!param->state.is_running) {
-        param->state.is_running = 1;
-        // --- 新增：根据方向设置起始点 ---
-        if (param->state.direction == LE_DIR_RIGHT_TO_LEFT) {
-            param->state.current_led = strip->led_count - 1; // 从最后一个灯珠开始
+        // 1. 计算基础动画步数
+        uint32_t base_total_steps = param->fade_time / SYSTEM_TICK_MS;
+        if (base_total_steps == 0) base_total_steps = 1;
+
+        // 2. 应用HMI速度控制
+        if (strip->strip_id < STRIP_COUNT) {
+            volatile Strip_HMI_State_t *hmi_state = &g_hmi_states[strip->strip_id];
+            // 速度值越大，乘数越小，最终步数越少，动画越快
+            param->state.total_steps = base_total_steps * (256 - hmi_state->speed) / 256;
         } else {
-            param->state.current_led = 0; // 其他方向从第一个灯珠开始
+            param->state.total_steps = base_total_steps;
         }
+
+        // 3. 确保步数至少为1
+        if (param->state.total_steps < 1) param->state.total_steps = 1;
+
+        param->state.is_running = 1;
+        param->state.led_index = 0;
         param->state.step_count = 0;
-        param->state.total_steps = param->fade_time / SYSTEM_TICK_MS;
-        if (param->state.total_steps == 0) param->state.total_steps = 1;
+        
     }
     // 2. 判断是否所有LED已完成
-    if (param->state.current_led >= led_count || param->state.current_led == 0xFF) {
+    if (param->state.led_index >= led_count || param->state.led_index == 0xFF) {
         param->state.is_running = 0;
-        return EFFECT_COMPLETE;
+        return;
     }
     // 3. 计算当前LED的颜色值（线性渐灭）
     uint8_t r = (param->start_color_in.r * (param->state.total_steps - param->state.step_count)) / param->state.total_steps;
     uint8_t g = (param->start_color_in.g * (param->state.total_steps - param->state.step_count)) / param->state.total_steps;
     uint8_t b = (param->start_color_in.b * (param->state.total_steps - param->state.step_count)) / param->state.total_steps;
+    
+    if (strip->strip_id < STRIP_COUNT) {
+        volatile Strip_HMI_State_t *hmi_state = &g_hmi_states[strip->strip_id];
+        
+        if (!hmi_state->is_on) {
+            r = 0; g = 0; b = 0;
+        } else {
+            r = (uint32_t)r * hmi_state->brightness / 255;
+            g = (uint32_t)g * hmi_state->brightness / 255;
+            b = (uint32_t)b * hmi_state->brightness / 255;
+        }
+    }
+
     // 4. 刷新当前LED
-    WS2812B_SetStripPixelColor(strip->strip_id, param->state.current_led, r, g, b);
+    WS2812B_SetStripPixelColor(strip->strip_id, param->state.led_index, r, g, b);
     WS2812B_UpdateStrip(strip->strip_id);
     // 5. 推进步数
     param->state.step_count++;
     // 6. 判断当前LED是否渐变完成
-    if (param->state.step_count > param->state.total_steps) {
-        // 最终设为熄灭
-        WS2812B_SetStripPixelColor(strip->strip_id, param->state.current_led, 0, 0, 0);
-        WS2812B_UpdateStrip(strip->strip_id);
-        // 切换到下一个LED
-        param->state.current_led = LightEffect_GetNextLED(strip, param->state.current_led, param->state.direction);
-        param->state.step_count = 0;
+    if (param->state.step_count < param->state.total_steps) {
+        return;
     }
-    return EFFECT_RUNNING;
+    // 7. 最终设为熄灭
+    WS2812B_SetStripPixelColor(strip->strip_id, param->state.led_index, 0, 0, 0);
+    WS2812B_UpdateStrip(strip->strip_id);
+    // 8. 切换到下一个LED
+    param->state.led_index = LightEffect_GetNextLED(strip, param->state.led_index, param->state.direction);
+    param->state.step_count = 0;
 }
 
 /**
