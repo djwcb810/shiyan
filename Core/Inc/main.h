@@ -79,7 +79,8 @@ extern const ColorParam_t g_color_palette[];  // 颜色调色板
 /* Private defines -----------------------------------------------------------*/
 
 /* USER CODE BEGIN Private defines */
-
+#define STRIP_COUNT WS2812B_STRIP_COUNT
+#define THIS_MCU_ID 0x01 // 定义当前MCU的ID
 /* USER CODE END Private defines */
 
 #ifdef __cplusplus

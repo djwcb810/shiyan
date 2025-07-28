@@ -26,6 +26,7 @@
 #include "dma.h"
 #include "tim.h"
 #include "usart.h"
+#include <string.h>  // 为了使用 memset 函数
 // #include "key.h"
 #include "Red_nec.h"
 
@@ -115,13 +116,7 @@ typedef struct {
 
 /* Private variables ---------------------------------------------------------*/
 
-// HMI控制状态结构体
-typedef struct {
-    uint8_t brightness;  // 亮度 (0-255)
-    uint8_t speed;       // 速度 (0-255)
-    uint8_t color_index; // 颜色索引
-    uint8_t is_on;       // 开关状态 (1:开, 0:关)
-} Strip_HMI_State_t;
+
 
 // 灯带HMI状态数组
 volatile Strip_HMI_State_t g_hmi_states[STRIP_COUNT] = {
@@ -510,7 +505,7 @@ int main(void)
             
             // 3. 更新颜色过渡参数
             app_strip_logic[i].color_trans_param.start_color = app_strip_logic[i].color;
-            app_strip_logic[i].color_trans_param.target_color = hmi_color;
+            app_strip_logic[i].color_trans_param.end_color = hmi_color;
             
             // 4. 如果颜色发生变化，重置动画状态
             if (app_strip_logic[i].color.r != hmi_color.r || 

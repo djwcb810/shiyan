@@ -1,6 +1,7 @@
 #ifndef __LIGHTEFFECTS_H
 #define __LIGHTEFFECTS_H
 
+#include "main.h"  // 为了访问 ColorParam_t 和 Strip_HMI_State_t
 #include <stdint.h>
 #include "WS2812B.h"
 
@@ -39,12 +40,7 @@ typedef enum {
     LE_TYPE_SEQUENTIAL
 } LightEffect_Type;
 
-// ================== 颜色结构体 ==================
-typedef struct {
-    uint8_t r;
-    uint8_t g;
-    uint8_t b;
-} ColorParam_t;
+
 
 // ================== 灯效状态结构体 ==================
 typedef struct {

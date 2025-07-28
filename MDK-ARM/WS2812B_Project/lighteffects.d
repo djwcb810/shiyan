@@ -1,7 +1,5 @@
 ws2812b_project\lighteffects.o: ..\Core\Src\LightEffects.c
 ws2812b_project\lighteffects.o: ../Core/Inc/LightEffects.h
-ws2812b_project\lighteffects.o: D:\Keil_v5\ARM\ARMCC\Bin\..\include\stdint.h
-ws2812b_project\lighteffects.o: ../Core/Inc/WS2812B.h
 ws2812b_project\lighteffects.o: ../Core/Inc/main.h
 ws2812b_project\lighteffects.o: ../Drivers/STM32F1xx_HAL_Driver/Inc/stm32f1xx_hal.h
 ws2812b_project\lighteffects.o: ../Core/Inc/stm32f1xx_hal_conf.h
@@ -10,6 +8,7 @@ ws2812b_project\lighteffects.o: ../Drivers/STM32F1xx_HAL_Driver/Inc/stm32f1xx_ha
 ws2812b_project\lighteffects.o: ../Drivers/CMSIS/Device/ST/STM32F1xx/Include/stm32f1xx.h
 ws2812b_project\lighteffects.o: ../Drivers/CMSIS/Device/ST/STM32F1xx/Include/stm32f103xb.h
 ws2812b_project\lighteffects.o: ../Drivers/CMSIS/Include/core_cm3.h
+ws2812b_project\lighteffects.o: D:\Keil_v5\ARM\ARMCC\Bin\..\include\stdint.h
 ws2812b_project\lighteffects.o: ../Drivers/CMSIS/Include/cmsis_version.h
 ws2812b_project\lighteffects.o: ../Drivers/CMSIS/Include/cmsis_compiler.h
 ws2812b_project\lighteffects.o: ../Drivers/CMSIS/Include/cmsis_armcc.h
@@ -30,7 +29,9 @@ ws2812b_project\lighteffects.o: ../Drivers/STM32F1xx_HAL_Driver/Inc/stm32f1xx_ha
 ws2812b_project\lighteffects.o: ../Drivers/STM32F1xx_HAL_Driver/Inc/stm32f1xx_hal_tim.h
 ws2812b_project\lighteffects.o: ../Drivers/STM32F1xx_HAL_Driver/Inc/stm32f1xx_hal_tim_ex.h
 ws2812b_project\lighteffects.o: ../Drivers/STM32F1xx_HAL_Driver/Inc/stm32f1xx_hal_uart.h
+ws2812b_project\lighteffects.o: ../Core/Inc/WS2812B.h
+ws2812b_project\lighteffects.o: D:\Keil_v5\ARM\ARMCC\Bin\..\include\string.h
+ws2812b_project\lighteffects.o: D:\Keil_v5\ARM\ARMCC\Bin\..\include\stdlib.h
+ws2812b_project\lighteffects.o: D:\Keil_v5\ARM\ARMCC\Bin\..\include\stdio.h
 ws2812b_project\lighteffects.o: ../Core/Inc/tim.h
 ws2812b_project\lighteffects.o: ../Core/Inc/usart.h
-ws2812b_project\lighteffects.o: D:\Keil_v5\ARM\ARMCC\Bin\..\include\stdio.h
-ws2812b_project\lighteffects.o: D:\Keil_v5\ARM\ARMCC\Bin\..\include\string.h

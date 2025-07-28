@@ -30,6 +30,7 @@
 
 /* 包含头文件 ----------------------------------------*/
 #include "hmi_service.h"
+#include "main.h"  // 为了访问 THIS_MCU_ID
 #include "usart.h"
 #include <string.h>
 
@@ -100,7 +101,20 @@ void HMI_Service_ParseByte(uint8_t byte)
             break;
             
         case HMI_STATE_WAIT_LEN:
-            hmi_parser.data_len = byte;
+        {
+            // 解析MCU ID和数据长度
+            uint8_t target_mcu_id = (byte >> 4) & 0x0F;
+            uint8_t data_len = byte & 0x0F;
+            
+            // 检查MCU ID是否匹配
+            if (target_mcu_id != THIS_MCU_ID) {
+                // ID不匹配，静默忽略此命令，回到初始状态
+                hmi_parser.state = HMI_STATE_WAIT_HEADER1;
+                break;
+            }
+            
+            // MCU ID匹配，继续处理
+            hmi_parser.data_len = data_len;
             hmi_parser.checksum ^= byte;  // 计算校验和
             hmi_parser.data_index = 0;
             
@@ -113,7 +127,8 @@ void HMI_Service_ParseByte(uint8_t byte)
             } else {
                 hmi_parser.state = HMI_STATE_WAIT_CHECKSUM;  // 无数据，直接等待校验和
             }
-            break;
+        }
+        break;
             
         case HMI_STATE_WAIT_DATA:
             if (hmi_parser.data_index < hmi_parser.data_len) {
