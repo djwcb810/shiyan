@@ -132,7 +132,7 @@ static Strip_Control_State_t g_app_control_states[STRIP_COUNT] = {
 
 // ==================== 新版统一颜色库 START ====================
 const ColorParam_t g_color_library[] = {
-    {0, 0, 0},       // 索引 0: 黑色 (关灯)
+    {100, 100, 255},       // 索引 0: 黑色 (关灯)
     {255, 0, 0},     // 索引 1: 红色
     {0, 255, 0},     // 索引 2: 绿色
     {0, 0, 255},     // 索引 3: 蓝色

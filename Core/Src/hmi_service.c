@@ -42,7 +42,7 @@ static HMI_ParserContext_t hmi_parser;                // HMI解析器上下文
 static const HMI_CommandMapping_t* hmi_cmd_table;     // 命令映射表指针
 static uint16_t hmi_cmd_table_size;                   // 命令映射表大小
 static HMI_StateUpdateCallback_t hmi_state_update_callback = NULL; // 状态更新回调函数
-uint8_t g_rx_byte;                                    // 串口接收字节缓冲区
+extern uint8_t g_rx_byte;                             // 串口接收字节缓冲区 - 声明为外部变量
 
 /* 私有函数声明 --------------------------------------*/
 static uint8_t CalculateChecksum(const uint8_t *data, uint16_t len);
@@ -59,6 +59,76 @@ static void HMI_Strip1_SetSpeed(uint8_t* data, uint16_t len);
 static void HMI_Strip1_SetColorIndex(uint8_t* data, uint16_t len);
 
 /* 私有函数实现 --------------------------------------*/
+
+/**
+  * @brief  计算校验和 (异或校验)
+  * @param  data: 数据指针
+  * @param  len: 数据长度
+  * @retval 校验和
+  */
+static uint8_t CalculateChecksum(const uint8_t *data, uint16_t len)
+{
+    uint8_t checksum = 0;
+    
+    for (uint16_t i = 0; i < len; i++) {
+        checksum ^= data[i];
+    }
+    
+    return checksum;
+}
+
+/**
+  * @brief  发送确认响应
+  * @param  cmd_id: 命令ID
+  * @param  status: 状态码 (0x00=成功, 其他=错误码)
+  * @retval 无
+  */
+static void SendAck(uint8_t cmd_id, uint8_t status)
+{
+    uint8_t ack_frame[8] = {
+        HMI_HEADER1, HMI_HEADER2,  // 帧头
+        0x80 | (cmd_id & 0x7F),     // 响应命令ID (最高位置1表示响应)
+        0x01,                       // 数据长度 (1字节状态)
+        status,                     // 状态码
+        0x00,                       // 校验和 (临时值)
+        HMI_TAIL1, HMI_TAIL2        // 帧尾
+    };
+    
+    // 计算校验和 (从命令ID到数据结束)
+    ack_frame[5] = CalculateChecksum(&ack_frame[2], 2);
+    
+    // 发送响应帧
+    HAL_UART_Transmit(&huart1, ack_frame, sizeof(ack_frame), HAL_MAX_DELAY);
+}
+
+/**
+  * @brief  处理接收到的完整帧
+  * @param  无
+  * @retval 无
+  */
+static void ProcessFrame(void)
+{
+    uint8_t cmd_found = 0;
+    
+    // 查找命令处理函数
+    for (uint16_t i = 0; i < hmi_cmd_table_size; i++) {
+        if (hmi_cmd_table[i].cmd_id == hmi_parser.cmd_id) {
+            // 调用命令处理函数
+            if (hmi_cmd_table[i].handler != NULL) {
+                hmi_cmd_table[i].handler(hmi_parser.data, hmi_parser.data_len);
+            }
+            cmd_found = 1;
+            break;
+        }
+    }
+    
+    // 发送响应 (恢复之前被注释的代码)
+    if (cmd_found) {
+        SendAck(hmi_parser.cmd_id, 0x00);  // 命令处理成功
+    } else {
+        SendAck(hmi_parser.cmd_id, 0xFE);  // 未知命令
+    }
+}
 
 /**
   * @brief  内部辅助函数：更新状态并触发回调
@@ -286,79 +356,6 @@ void HMI_Service_ParseByte(uint8_t byte)
             break;
     }
 }
-
-/**
-  * @brief  处理接收到的完整帧
-  * @param  无
-  * @retval 无
-  */
-static void ProcessFrame(void)
-{
-    uint8_t cmd_found = 0;
-    
-    // 查找命令处理函数
-    for (uint16_t i = 0; i < hmi_cmd_table_size; i++) {
-        if (hmi_cmd_table[i].cmd_id == hmi_parser.cmd_id) {
-            // 调用命令处理函数
-            if (hmi_cmd_table[i].handler != NULL) {
-                hmi_cmd_table[i].handler(hmi_parser.data, hmi_parser.data_len);
-            }
-            cmd_found = 1;
-            break;
-        }
-    }
-    
-    // 发送响应 (暂时禁用以解决中断阻塞问题)
-    /*
-    if (cmd_found) {
-        SendAck(hmi_parser.cmd_id, 0x00);  // 命令处理成功
-    } else {
-        SendAck(hmi_parser.cmd_id, 0xFE);  // 未知命令
-    }
-    */
-}
-
-/**
-  * @brief  发送确认响应
-  * @param  cmd_id: 命令ID
-  * @param  status: 状态码 (0x00=成功, 其他=错误码)
-  * @retval 无
-  */
-static void SendAck(uint8_t cmd_id, uint8_t status)
-{
-    uint8_t ack_frame[8] = {
-        HMI_HEADER1, HMI_HEADER2,  // 帧头
-        0x80 | (cmd_id & 0x7F),     // 响应命令ID (最高位置1表示响应)
-        0x01,                       // 数据长度 (1字节状态)
-        status,                     // 状态码
-        0x00,                       // 校验和 (临时值)
-        HMI_TAIL1, HMI_TAIL2        // 帧尾
-    };
-    
-    // 计算校验和 (从命令ID到数据结束)
-    ack_frame[5] = CalculateChecksum(&ack_frame[2], 2);
-    
-    // 发送响应帧
-    HAL_UART_Transmit(&huart1, ack_frame, sizeof(ack_frame), HAL_MAX_DELAY);
-}
-
-/**
-  * @brief  计算校验和 (异或校验)
-  * @param  data: 数据指针
-  * @param  len: 数据长度
-  * @retval 校验和
-  */
-static uint8_t CalculateChecksum(const uint8_t *data, uint16_t len)
-{
-    uint8_t checksum = 0;
-    
-    for (uint16_t i = 0; i < len; i++) {
-        checksum ^= data[i];
-    }
-    
-    return checksum;
-}
-
 
 /**
   * @brief  发送响应帧
