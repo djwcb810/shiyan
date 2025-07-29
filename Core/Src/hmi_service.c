@@ -37,36 +37,147 @@
 /* 私有宏定义 ----------------------------------------*/
 #define HMI_RX_BUFFER_SIZE    64  // 接收缓冲区大小
 
-/* 私有变量 ------------------------------------------*/
-static HMI_ParserContext_t hmi_parser;  // 解析器上下文
-static const HMI_CommandMapping_t *hmi_cmd_table = NULL;  // 命令映射表
-static uint16_t hmi_cmd_table_size = 0;  // 命令映射表大小
+/* 私有变量定义 -------------------------------------*/
+static HMI_ParserContext_t hmi_parser;                // HMI解析器上下文
+static const HMI_CommandMapping_t* hmi_cmd_table;     // 命令映射表指针
+static uint16_t hmi_cmd_table_size;                   // 命令映射表大小
+static HMI_StateUpdateCallback_t hmi_state_update_callback = NULL; // 状态更新回调函数
+uint8_t g_rx_byte;                                    // 串口接收字节缓冲区
 
 /* 私有函数声明 --------------------------------------*/
 static uint8_t CalculateChecksum(const uint8_t *data, uint16_t len);
 static void ProcessFrame(void);
 static void SendAck(uint8_t cmd_id, uint8_t status);
+static void HMI_UpdateState(uint8_t strip_id, HMI_PropertyType_t property, uint8_t value);
 
-/* 函数实现 ------------------------------------------*/
+/* HMI命令处理函数声明 */
+static void HMI_Strip0_SetBrightness(uint8_t* data, uint16_t len);
+static void HMI_Strip0_SetSpeed(uint8_t* data, uint16_t len);
+static void HMI_Strip0_SetColorIndex(uint8_t* data, uint16_t len);
+static void HMI_Strip1_SetBrightness(uint8_t* data, uint16_t len);
+static void HMI_Strip1_SetSpeed(uint8_t* data, uint16_t len);
+static void HMI_Strip1_SetColorIndex(uint8_t* data, uint16_t len);
+
+/* 私有函数实现 --------------------------------------*/
+
+/**
+  * @brief  内部辅助函数：更新状态并触发回调
+  * @param  strip_id: 灯带ID (0或1)
+  * @param  property: 属性类型
+  * @param  value: 属性值
+  * @retval 无
+  */
+static void HMI_UpdateState(uint8_t strip_id, HMI_PropertyType_t property, uint8_t value)
+{
+    if (hmi_state_update_callback != NULL) {
+        hmi_state_update_callback(strip_id, property, value);
+    }
+}
+
+/**
+  * @brief  灯带0亮度设置命令处理函数
+  * @param  data: 命令数据指针
+  * @param  len: 数据长度
+  * @retval 无
+  */
+static void HMI_Strip0_SetBrightness(uint8_t* data, uint16_t len) {
+    if (len == 1) {
+        HMI_UpdateState(0, HMI_PROPERTY_BRIGHTNESS, data[0]);
+    }
+}
+
+/**
+  * @brief  灯带0速度设置命令处理函数
+  * @param  data: 命令数据指针
+  * @param  len: 数据长度
+  * @retval 无
+  */
+static void HMI_Strip0_SetSpeed(uint8_t* data, uint16_t len) {
+    if (len == 1) {
+        HMI_UpdateState(0, HMI_PROPERTY_SPEED, data[0]);
+    }
+}
+
+/**
+  * @brief  灯带0颜色索引设置命令处理函数
+  * @param  data: 命令数据指针
+  * @param  len: 数据长度
+  * @retval 无
+  */
+static void HMI_Strip0_SetColorIndex(uint8_t* data, uint16_t len) {
+    if (len == 1) {
+        HMI_UpdateState(0, HMI_PROPERTY_COLOR_INDEX, data[0]);
+    }
+}
+
+/**
+  * @brief  灯带1亮度设置命令处理函数
+  * @param  data: 命令数据指针
+  * @param  len: 数据长度
+  * @retval 无
+  */
+static void HMI_Strip1_SetBrightness(uint8_t* data, uint16_t len) {
+    if (len == 1) {
+        HMI_UpdateState(1, HMI_PROPERTY_BRIGHTNESS, data[0]);
+    }
+}
+
+/**
+  * @brief  灯带1速度设置命令处理函数
+  * @param  data: 命令数据指针
+  * @param  len: 数据长度
+  * @retval 无
+  */
+static void HMI_Strip1_SetSpeed(uint8_t* data, uint16_t len) {
+    if (len == 1) {
+        HMI_UpdateState(1, HMI_PROPERTY_SPEED, data[0]);
+    }
+}
+
+/**
+  * @brief  灯带1颜色索引设置命令处理函数
+  * @param  data: 命令数据指针
+  * @param  len: 数据长度
+  * @retval 无
+  */
+static void HMI_Strip1_SetColorIndex(uint8_t* data, uint16_t len) {
+    if (len == 1) {
+        HMI_UpdateState(1, HMI_PROPERTY_COLOR_INDEX, data[0]);
+    }
+}
+
+// --- HMI Command Table (V3.0 Protocol) ---
+const HMI_CommandMapping_t hmi_commands[] = {
+    // 灯带0命令
+    {0x01, HMI_Strip0_SetBrightness},  // 设置亮度
+    {0x02, HMI_Strip0_SetSpeed},       // 设置速度
+    {0x03, HMI_Strip0_SetColorIndex},  // 设置颜色索引/开关翻转
+    
+    // 灯带1命令
+    {0x11, HMI_Strip1_SetBrightness},  // 设置亮度
+    {0x12, HMI_Strip1_SetSpeed},       // 设置速度
+    {0x13, HMI_Strip1_SetColorIndex}   // 设置颜色索引/开关翻转
+};
+
+const uint16_t hmi_command_count = sizeof(hmi_commands) / sizeof(HMI_CommandMapping_t);
 
 /**
   * @brief  初始化HMI服务
-  * @param  cmd_table: 命令映射表
-  * @param  table_size: 命令映射表大小
+  * @param  huart: UART句柄
   * @retval 无
   */
-void HMI_Service_Init(const HMI_CommandMapping_t* cmd_table, uint16_t table_size)
+void HMI_Service_Init(UART_HandleTypeDef *huart)
 {
-    // 重置解析器状态
+    // 初始化解析器状态
     memset(&hmi_parser, 0, sizeof(hmi_parser));
     hmi_parser.state = HMI_STATE_WAIT_HEADER1;
     
-    // 保存命令映射表
-    hmi_cmd_table = cmd_table;
-    hmi_cmd_table_size = table_size;
+    // 设置命令映射表
+    hmi_cmd_table = hmi_commands;
+    hmi_cmd_table_size = hmi_command_count;
     
     // 初始化串口接收
-    // 注意：需要在主程序中调用HAL_UART_Receive_IT启动接收
+    HAL_UART_Receive_IT(huart, &g_rx_byte, 1);
 }
 
 /**
@@ -248,6 +359,7 @@ static uint8_t CalculateChecksum(const uint8_t *data, uint16_t len)
     return checksum;
 }
 
+
 /**
   * @brief  发送响应帧
   * @param  cmd_id: 命令ID
@@ -292,6 +404,16 @@ void HMI_SendResponse(uint8_t cmd_id, const uint8_t* data, uint16_t len)
     
     // 发送数据
     HAL_UART_Transmit(&huart1, tx_buffer, ptr - tx_buffer, HAL_MAX_DELAY);
+}
+
+/**
+  * @brief  注册状态更新回调函数
+  * @param  callback: 回调函数指针
+  * @retval 无
+  */
+void HMI_Service_RegisterCallback(HMI_StateUpdateCallback_t callback)
+{
+    hmi_state_update_callback = callback;
 }
 
 /************************ (C) COPYRIGHT STMicroelectronics *****END OF FILE****/

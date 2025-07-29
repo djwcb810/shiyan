@@ -35,6 +35,33 @@ extern "C" {
 
 /* 导出类型定义 --------------------------------------*/
 
+/* HMI协议帧格式定义 */
+#define HMI_HEADER1         0x55    // 帧头1
+#define HMI_HEADER2         0xAA    // 帧头2
+#define HMI_TAIL1           0x0D    // 帧尾1 (CR)
+#define HMI_TAIL2           0x0A    // 帧尾2 (LF)
+
+/* 导出变量声明 */
+extern uint8_t g_rx_byte;  // 串口接收字节缓冲区
+
+/**
+  * @brief  HMI属性类型枚举
+  */
+typedef enum {
+    HMI_PROPERTY_BRIGHTNESS = 0,  // 亮度属性
+    HMI_PROPERTY_SPEED,          // 速度属性
+    HMI_PROPERTY_COLOR_INDEX     // 颜色索引属性
+} HMI_PropertyType_t;
+
+/**
+  * @brief  状态更新回调函数指针类型
+  * @param  strip_id: 灯带ID (0或1)
+  * @param  property: 属性类型 (亮度/速度/颜色索引)
+  * @param  value: 属性值
+  * @retval 无
+  */
+typedef void (*HMI_StateUpdateCallback_t)(uint8_t strip_id, HMI_PropertyType_t property, uint8_t value);
+
 /**
   * @brief  命令处理函数指针类型
   * @param  data: 命令数据指针
@@ -90,11 +117,10 @@ typedef struct {
 
 /**
   * @brief  初始化HMI服务
-  * @param  cmd_table: 命令映射表
-  * @param  table_size: 命令映射表大小
+  * @param  huart: UART句柄
   * @retval 无
   */
-void HMI_Service_Init(const HMI_CommandMapping_t* cmd_table, uint16_t table_size);
+void HMI_Service_Init(UART_HandleTypeDef *huart);
 
 /**
   * @brief  解析接收到的字节
@@ -113,48 +139,21 @@ void HMI_Service_ParseByte(uint8_t byte);
   */
 void HMI_SendResponse(uint8_t cmd_id, const uint8_t* data, uint16_t len);
 
-/* 用户命令处理函数声明 ------------------------------*/
-// 注意：这些函数需要在应用层实现
+/**
+  * @brief  注册状态更新回调函数
+  * @param  callback: 回调函数指针
+  * @retval 无
+  * @note   此函数用于注册状态更新时的回调函数
+  */
+void HMI_Service_RegisterCallback(HMI_StateUpdateCallback_t callback);
 
 /**
-  * @brief  设置灯带亮度
-  * @param  data: 数据指针 [strip_id, brightness]
-  * @param  len: 数据长度 (2)
-  * @retval 无
+  * @brief  获取指定灯带的HMI控制状态
+  * @param  strip_id: 灯带ID
+  * @retval 指向该灯带控制状态的只读指针
+  * @note   此函数供应用层查询HMI的意图
   */
-void HMI_HandleSetBrightness(uint8_t* data, uint16_t len);
-
-/**
-  * @brief  设置灯带开关
-  * @param  data: 数据指针 [strip_id, is_on]
-  * @param  len: 数据长度 (2)
-  * @retval 无
-  */
-void HMI_HandleSetPower(uint8_t* data, uint16_t len);
-
-/**
-  * @brief  设置灯带颜色
-  * @param  data: 数据指针 [strip_id, r, g, b]
-  * @param  len: 数据长度 (4)
-  * @retval 无
-  */
-void HMI_HandleSetColor(uint8_t* data, uint16_t len);
-
-/**
-  * @brief  设置灯带效果
-  * @param  data: 数据指针 [strip_id, effect_type, speed, param1, param2, ...]
-  * @param  len: 数据长度 (>=2)
-  * @retval 无
-  */
-void HMI_HandleSetEffect(uint8_t* data, uint16_t len);
-
-/**
-  * @brief  获取灯带状态
-  * @param  data: 数据指针 [strip_id]
-  * @param  len: 数据长度 (1)
-  * @retval 无
-  */
-void HMI_HandleGetStatus(uint8_t* data, uint16_t len);
+const Strip_Control_State_t* HMI_GetControlState(uint8_t strip_id);
 
 #ifdef __cplusplus
 }

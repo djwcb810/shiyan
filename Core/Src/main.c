@@ -213,76 +213,44 @@ static void SyncHMIStateToAppLayer(void) {
     }
 }
 
-// --- HMI Command Handlers (Single Responsibility) ---
+// HMI命令处理函数已移至hmi_service.c，通过回调机制更新状态
 
-// --- 灯带0命令处理函数 (V5.1 - 安全日志版) ---
-void HMI_Strip0_SetBrightness(uint8_t* data, uint16_t len) {
-    if (len == 1) {
-        g_hmi_states[0].brightness = data[0];
-        g_app_log = (App_LogMessage_t){0, LOG_TYPE_BRIGHTNESS, data[0], 1};
+/**
+  * @brief  HMI状态更新回调函数
+  * @param  strip_id: 灯带ID (0或1)
+  * @param  property: 属性类型 (亮度/速度/颜色索引)
+  * @param  value: 属性值
+  * @retval 无
+  */
+static void HMI_StateUpdateCallback(uint8_t strip_id, HMI_PropertyType_t property, uint8_t value)
+{
+    if (strip_id >= STRIP_COUNT) {
+        return;  // 无效的灯带ID
     }
-}
-
-void HMI_Strip0_SetSpeed(uint8_t* data, uint16_t len) {
-    if (len == 1) {
-        g_hmi_states[0].speed = data[0];
-        g_app_log = (App_LogMessage_t){0, LOG_TYPE_SPEED, data[0], 1};
-    }
-}
-
-void HMI_Strip0_SetColorIndex(uint8_t* data, uint16_t len) {
-    if (len == 1) {
-        uint8_t strip_id = 0;
-        uint8_t target_color_index = data[0];
-        if (target_color_index < g_color_library_size) {
-            g_hmi_states[strip_id].color_index = target_color_index;
-            g_app_log = (App_LogMessage_t){strip_id, LOG_TYPE_COLOR_INDEX, target_color_index, 1};
-        }
-    }
-}
-
-// --- 灯带1命令处理函数 (V5.1 - 安全日志版) ---
-void HMI_Strip1_SetBrightness(uint8_t* data, uint16_t len) {
-    if (len == 1) {
-        g_hmi_states[1].brightness = data[0];
-        g_app_log = (App_LogMessage_t){1, LOG_TYPE_BRIGHTNESS, data[0], 1};
-    }
-}
-
-void HMI_Strip1_SetSpeed(uint8_t* data, uint16_t len) {
-    if (len == 1) {
-        g_hmi_states[1].speed = data[0];
-        g_app_log = (App_LogMessage_t){1, LOG_TYPE_SPEED, data[0], 1};
-    }
-}
-
-void HMI_Strip1_SetColorIndex(uint8_t* data, uint16_t len) {
-    if (len == 1) {
-        uint8_t strip_id = 1;
-        uint8_t target_color_index = data[0];
-        if (target_color_index < g_color_library_size) {
-            g_hmi_states[strip_id].color_index = target_color_index;
-            g_app_log = (App_LogMessage_t){strip_id, LOG_TYPE_COLOR_INDEX, target_color_index, 1};
-        }
-    }
-}
-
-
-
-// --- HMI Command Table (V3.0 Protocol) ---
-const HMI_CommandMapping_t hmi_commands[] = {
-    // 灯带0命令
-    {0x01, HMI_Strip0_SetBrightness},  // 设置亮度
-    {0x02, HMI_Strip0_SetSpeed},       // 设置速度
-    {0x03, HMI_Strip0_SetColorIndex},  // 设置颜色索引/开关翻转
     
-    // 灯带1命令
-    {0x11, HMI_Strip1_SetBrightness},  // 设置亮度
-    {0x12, HMI_Strip1_SetSpeed},       // 设置速度
-    {0x13, HMI_Strip1_SetColorIndex}   // 设置颜色索引/开关翻转
-};
-const uint16_t hmi_command_count = sizeof(hmi_commands) / sizeof(HMI_CommandMapping_t);
-
+    // 更新HMI状态
+    switch (property) {
+        case HMI_PROPERTY_BRIGHTNESS:
+            g_hmi_states[strip_id].brightness = value;
+            g_app_log = (App_LogMessage_t){strip_id, LOG_TYPE_BRIGHTNESS, value, 1};
+            break;
+            
+        case HMI_PROPERTY_SPEED:
+            g_hmi_states[strip_id].speed = value;
+            g_app_log = (App_LogMessage_t){strip_id, LOG_TYPE_SPEED, value, 1};
+            break;
+            
+        case HMI_PROPERTY_COLOR_INDEX:
+            if (value < g_color_library_size) {
+                g_hmi_states[strip_id].color_index = value;
+                g_app_log = (App_LogMessage_t){strip_id, LOG_TYPE_COLOR_INDEX, value, 1};
+            }
+            break;
+    }
+    
+    // 同步状态到应用层
+    SyncHMIStateToAppLayer();
+}
 
 
 static void Effect_GlobalFade_Loop(WS2812B_Strip_t* strip_hw, App_Strip_Logic_t* strip_logic)
@@ -480,8 +448,8 @@ int main(void)
   HAL_Delay(100);
   
   // 6. 初始化HMI服务
-  HMI_Service_Init(hmi_commands, hmi_command_count);
-  HAL_UART_Receive_IT(&huart1, &g_rx_byte, 1);
+  HMI_Service_Init(&huart1);
+  HMI_Service_RegisterCallback(HMI_StateUpdateCallback);
   printf("HMI服务初始化完成...\r\n");
   
   // 7. 红外接收初始化 (已禁用)
@@ -564,34 +532,7 @@ int main(void)
         }
         g_app_log.pending = 0; // 清除标志，准备接收下一条日志
     }
-    // ==================== 安全日志处理器 (中文版) END ======================
-    
-    // ====== 按键处理 ======
-    // KeyNum = Key_GetKeyNumber();
-    // if(KeyNum != 0) {
-    //     // 处理按键功能
-    //     switch(KeyNum) {
-    //         case 3: // KEY3 - 切换灯带1为逐点渐变
-    //             printf("按键KEY3按下 - 灯带1切换为逐点渐变\r\n");
-    //             app_strip_logic[1].effect_type = STRIP_EFFECT_SEQUENTIAL_FADE;
-    //             app_strip_logic[1].effect_stage = EFFECT_STAGE_FADE_IN;
-    //             app_strip_logic[1].effect_timer = 0;
-    //             break;
-    //         case 4: // KEY4 - 切换灯带1为全局渐变
-    //             printf("按键KEY4按下 - 灯带1切换为全局渐变\r\n");
-    //             app_strip_logic[1].effect_type = STRIP_EFFECT_GLOBAL_FADE;
-    //             app_strip_logic[1].effect_stage = EFFECT_STAGE_FADE_IN;
-    //             app_strip_logic[1].effect_timer = 0;
-    //             break;
-    //         default:
-    //             printf("未知按键: KEY%d\r\n", KeyNum);
-    //             break;
-    //     }
-    // }
-    
-    // ====== 红外接收主循环 ======
-    // HX1838_demo();  // 红外遥控功能已禁用  
-    // ====== 灯效调度器主循环 ======
+   
     if(g_scheduler_flag)
     {
         // ==================== 新的、修正后的状态同步逻辑 START ====================
