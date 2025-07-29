@@ -197,12 +197,14 @@ static void ProcessFrame(void)
         }
     }
     
-    // 发送响应
+    // 发送响应 (暂时禁用以解决中断阻塞问题)
+    /*
     if (cmd_found) {
         SendAck(hmi_parser.cmd_id, 0x00);  // 命令处理成功
     } else {
         SendAck(hmi_parser.cmd_id, 0xFE);  // 未知命令
     }
+    */
 }
 
 /**

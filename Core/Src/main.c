@@ -120,22 +120,46 @@ typedef struct {
 
 // 灯带HMI状态数组
 volatile Strip_HMI_State_t g_hmi_states[STRIP_COUNT] = {
-    {255, 128, 0, 1},  // 灯带0默认值：全亮，中速，颜色索引0，开启
-    {255, 128, 0, 1}   // 灯带1默认值：全亮，中速，颜色索引0，开启
+    {255, 128, 1},  // 灯带0默认值：全亮，中速，颜色索引0
+    {255, 128, 3}   // 灯带1默认值：全亮，中速，颜色索引0
 };
 
-// 预设颜色调色板
-const ColorParam_t g_color_palette[] = {
-    {255, 0, 0},     // 红色
-    {0, 255, 0},     // 绿色
-    {0, 0, 255},     // 蓝色
-    {255, 255, 255}  // 白色
+// ==================== 新版统一颜色库 START ====================
+const ColorParam_t g_color_library[] = {
+    {0, 0, 0},       // 索引 0: 黑色 (关灯)
+    {255, 0, 0},     // 索引 1: 红色
+    {0, 255, 0},     // 索引 2: 绿色
+    {0, 0, 255},     // 索引 3: 蓝色
+    {255, 255, 255}  // 索引 4: 白色
 };
+const uint16_t g_color_library_size = sizeof(g_color_library) / sizeof(ColorParam_t);
+// ==================== 新版统一颜色库 END ======================
 
 /* USER CODE END PV */
+
+// ==================== 安全日志系统 START ====================
+// 日志类型枚举
+typedef enum {
+    LOG_TYPE_NONE = 0,
+    LOG_TYPE_BRIGHTNESS,
+    LOG_TYPE_SPEED,
+    LOG_TYPE_COLOR_INDEX
+} LogType_t;
+
+// 日志消息结构体
+typedef struct {
+    uint8_t strip_id;      // 目标灯带ID
+    LogType_t type;        // 日志类型
+    uint16_t value;        // 参数值
+    volatile uint8_t pending; // 待处理标志 (volatile关键字确保可见性)
+} App_LogMessage_t;
+
+// 定义全局日志消息变量
+volatile App_LogMessage_t g_app_log = {0, LOG_TYPE_NONE, 0, 0};
+// ==================== 安全日志系统 END ======================
+
 /* HMI控制变量 */
 volatile uint8_t g_strip0_brightness = 255; // 灯带0亮度 (0-255)
-volatile uint8_t g_strip0_is_on = 1;      // 灯带0开关 (1=开, 0=关)
 uint8_t g_rx_byte;                        // 串口接收字节缓冲区
 
 App_Strip_Logic_t app_strip_logic[STRIP_COUNT]; // 应用层灯效逻辑状态数组
@@ -154,101 +178,71 @@ static uint8_t next_strip_to_update = 0;
 
 // --- HMI Command Handlers (Single Responsibility) ---
 
-// --- 灯带0命令处理函数 ---
+// --- 灯带0命令处理函数 (V5.1 - 安全日志版) ---
 void HMI_Strip0_SetBrightness(uint8_t* data, uint16_t len) {
     if (len == 1) {
         g_hmi_states[0].brightness = data[0];
-        printf("Set strip 0 brightness to: %d\r\n", data[0]);
-    } else {
-        printf("Error: Invalid brightness command length %d\r\n", len);
+        g_app_log = (App_LogMessage_t){0, LOG_TYPE_BRIGHTNESS, data[0], 1};
     }
 }
 
 void HMI_Strip0_SetSpeed(uint8_t* data, uint16_t len) {
     if (len == 1) {
         g_hmi_states[0].speed = data[0];
-        printf("Set strip 0 speed to: %d\r\n", data[0]);
-    } else {
-        printf("Error: Invalid speed command length %d\r\n", len);
+        g_app_log = (App_LogMessage_t){0, LOG_TYPE_SPEED, data[0], 1};
     }
 }
 
 void HMI_Strip0_SetColorIndex(uint8_t* data, uint16_t len) {
     if (len == 1) {
-        if (data[0] < (sizeof(g_color_palette) / sizeof(ColorParam_t))) {
-            g_hmi_states[0].color_index = data[0];
-            printf("Set strip 0 color index to: %d\r\n", data[0]);
-        } else {
-            printf("Error: Invalid color index %d\r\n", data[0]);
+        uint8_t strip_id = 0;
+        uint8_t target_color_index = data[0];
+        if (target_color_index < g_color_library_size) {
+            g_hmi_states[strip_id].color_index = target_color_index;
+            g_app_log = (App_LogMessage_t){strip_id, LOG_TYPE_COLOR_INDEX, target_color_index, 1};
         }
-    } else {
-        printf("Error: Invalid color index command length %d\r\n", len);
     }
 }
 
-void HMI_Strip0_SetSwitch(uint8_t* data, uint16_t len) {
-    if (len == 1) {
-        g_hmi_states[0].is_on = (data[0] == 0x01);
-        printf("Turn strip 0 %s\r\n", data[0] ? "ON" : "OFF");
-    } else {
-        printf("Error: Invalid switch command length %d\r\n", len);
-    }
-}
-
-// --- 灯带1命令处理函数 ---
+// --- 灯带1命令处理函数 (V5.1 - 安全日志版) ---
 void HMI_Strip1_SetBrightness(uint8_t* data, uint16_t len) {
     if (len == 1) {
         g_hmi_states[1].brightness = data[0];
-        printf("Set strip 1 brightness to: %d\r\n", data[0]);
-    } else {
-        printf("Error: Invalid brightness command length %d\r\n", len);
+        g_app_log = (App_LogMessage_t){1, LOG_TYPE_BRIGHTNESS, data[0], 1};
     }
 }
 
 void HMI_Strip1_SetSpeed(uint8_t* data, uint16_t len) {
     if (len == 1) {
         g_hmi_states[1].speed = data[0];
-        printf("Set strip 1 speed to: %d\r\n", data[0]);
-    } else {
-        printf("Error: Invalid speed command length %d\r\n", len);
+        g_app_log = (App_LogMessage_t){1, LOG_TYPE_SPEED, data[0], 1};
     }
 }
 
 void HMI_Strip1_SetColorIndex(uint8_t* data, uint16_t len) {
     if (len == 1) {
-        if (data[0] < (sizeof(g_color_palette) / sizeof(ColorParam_t))) {
-            g_hmi_states[1].color_index = data[0];
-            printf("Set strip 1 color index to: %d\r\n", data[0]);
-        } else {
-            printf("Error: Invalid color index %d\r\n", data[0]);
+        uint8_t strip_id = 1;
+        uint8_t target_color_index = data[0];
+        if (target_color_index < g_color_library_size) {
+            g_hmi_states[strip_id].color_index = target_color_index;
+            g_app_log = (App_LogMessage_t){strip_id, LOG_TYPE_COLOR_INDEX, target_color_index, 1};
         }
-    } else {
-        printf("Error: Invalid color index command length %d\r\n", len);
     }
 }
 
-void HMI_Strip1_SetSwitch(uint8_t* data, uint16_t len) {
-    if (len == 1) {
-        g_hmi_states[1].is_on = (data[0] == 0x01);
-        printf("Turn strip 1 %s\r\n", data[0] ? "ON" : "OFF");
-    } else {
-        printf("Error: Invalid switch command length %d\r\n", len);
-    }
-}
 
-// --- HMI Command Table (Final Version) ---
+
+// --- HMI Command Table (V3.0 Protocol) ---
 const HMI_CommandMapping_t hmi_commands[] = {
     // 灯带0命令
     {0x01, HMI_Strip0_SetBrightness},  // 设置亮度
     {0x02, HMI_Strip0_SetSpeed},       // 设置速度
-    {0x03, HMI_Strip0_SetColorIndex},  // 设置颜色索引
-    {0x05, HMI_Strip0_SetSwitch},      // 开关控制
+    {0x03, HMI_Strip0_SetColorIndex},  // 设置颜色索引/开关翻转
     
     // 灯带1命令
     {0x11, HMI_Strip1_SetBrightness},  // 设置亮度
     {0x12, HMI_Strip1_SetSpeed},       // 设置速度
-    {0x13, HMI_Strip1_SetColorIndex},  // 设置颜色索引
-    {0x15, HMI_Strip1_SetSwitch}       // 开关控制
+    {0x13, HMI_Strip1_SetColorIndex}   // 设置颜色索引/开关翻转
 };
 const uint16_t hmi_command_count = sizeof(hmi_commands) / sizeof(HMI_CommandMapping_t);
 
@@ -462,6 +456,25 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+    // ==================== 安全日志处理器 (中文版) START ====================
+    if (g_app_log.pending) {
+        switch (g_app_log.type) {
+            case LOG_TYPE_BRIGHTNESS:
+                printf("串口指令: 灯带%d, 设置亮度 -> %d\r\n", g_app_log.strip_id, g_app_log.value);
+                break;
+            case LOG_TYPE_SPEED:
+                printf("串口指令: 灯带%d, 设置速度 -> %d\r\n", g_app_log.strip_id, g_app_log.value);
+                break;
+            case LOG_TYPE_COLOR_INDEX:
+                printf("串口指令: 灯带%d, 设置颜色索引 -> %d\r\n", g_app_log.strip_id, g_app_log.value);
+                break;
+            default:
+                break;
+        }
+        g_app_log.pending = 0; // 清除标志，准备接收下一条日志
+    }
+    // ==================== 安全日志处理器 (中文版) END ======================
+    
     // ====== 按键处理 ======
     // KeyNum = Key_GetKeyNumber();
     // if(KeyNum != 0) {
@@ -491,30 +504,33 @@ int main(void)
     // ====== 灯效调度器主循环 ======
     if(g_scheduler_flag)
     {
-        // 同步HMI状态到灯效参数
+        // ==================== 新的、修正后的状态同步逻辑 START ====================
         for (int i = 0; i < STRIP_COUNT; i++) {
-            // 1. 从调色板获取HMI选择的颜色
-            ColorParam_t hmi_color = g_color_palette[g_hmi_states[i].color_index];
+            // 1. 从HMI状态机获取期望的目标颜色
+            ColorParam_t hmi_color = g_color_library[g_hmi_states[i].color_index];
             
-            // 2. 更新灯效逻辑结构体中的颜色参数
-            app_strip_logic[i].color = hmi_color;
+            // 2. 关键修正：先比较"当前灯效颜色"与"HMI期望颜色"是否不同
+            if (app_strip_logic[i].color.r != hmi_color.r || 
+                app_strip_logic[i].color.g != hmi_color.g || 
+                app_strip_logic[i].color.b != hmi_color.b) {
+                
+                // 3. 仅在颜色确实改变时，才更新当前灯效颜色，并重置动画到初始阶段
+                app_strip_logic[i].color = hmi_color;
+                app_strip_logic[i].effect_stage = EFFECT_STAGE_FADE_IN;
+                app_strip_logic[i].effect_timer = 0;
+            }
+            
+            // 4. 无论颜色是否变化，都应实时更新所有灯效参数中的目标颜色，
+            //    以确保任何正在运行或即将运行的动画都使用最新的颜色数据。
             app_strip_logic[i].global_fade_in_param.target_color = hmi_color;
             app_strip_logic[i].global_fade_out_param.start_color = hmi_color;
             app_strip_logic[i].seq_fade_in_param.target_color_in = hmi_color;
             app_strip_logic[i].seq_fade_out_param.start_color_in = hmi_color;
-            
-            // 3. 更新颜色过渡参数
-            app_strip_logic[i].color_trans_param.start_color = app_strip_logic[i].color;
             app_strip_logic[i].color_trans_param.end_color = hmi_color;
-            
-            // 4. 如果颜色发生变化，重置动画状态
-            if (app_strip_logic[i].color.r != hmi_color.r || 
-                app_strip_logic[i].color.g != hmi_color.g || 
-                app_strip_logic[i].color.b != hmi_color.b) {
-                app_strip_logic[i].effect_stage = EFFECT_STAGE_FADE_IN;
-                app_strip_logic[i].effect_timer = 0;
-            }
+            // 注意：此处的 start_color 和 end_color 更新逻辑在未来可以进一步优化，
+            // 但对于当前需求已足够健壮。
         }
+        // ==================== 新的、修正后的状态同步逻辑 END ======================
         
         g_scheduler_flag = 0;  // 清除标志位
         ExecuteEffect();       // 调用灯效调度器

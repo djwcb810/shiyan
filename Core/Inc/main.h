@@ -42,7 +42,6 @@ typedef struct {
     uint8_t brightness;  // 亮度 (0-255)
     uint8_t speed;       // 速度 (0-255)
     uint8_t color_index; // 颜色索引
-    uint8_t is_on;       // 开关状态 (1:开, 0:关)
 } Strip_HMI_State_t;
 
 // 颜色参数结构体

@@ -44,7 +44,6 @@ static uint8_t color_mode = 1; // 1-橙黄 2-深橙 3-淡黄 4-关闭
 
 // 外部变量声明
 extern volatile uint8_t g_strip0_brightness; // strip0的亮度控制变量
-extern volatile uint8_t g_strip0_is_on;     // strip0的开关控制变量
 
 // ================== 辅助工具类函数 ==================
 
@@ -268,13 +267,9 @@ uint8_t LightEffect_SequentialFadeIn_Strip(WS2812B_Strip_t *strip, LightEffect_S
         if (base_total_steps == 0) base_total_steps = 1;
 
         // 2. 应用HMI速度控制
-        if (strip->strip_id < STRIP_COUNT) {
-            volatile Strip_HMI_State_t *hmi_state = &g_hmi_states[strip->strip_id];
-            // 速度值越大，乘数越小，最终步数越少，动画越快
-            param->state.total_steps = base_total_steps * (256 - hmi_state->speed) / 256;
-        } else {
-            param->state.total_steps = base_total_steps;
-        }
+        volatile Strip_HMI_State_t *hmi_state = &g_hmi_states[strip->strip_id];
+        // 速度值越大，乘数越小，最终步数越少，动画越快
+        param->state.total_steps = base_total_steps * (256 - hmi_state->speed) / 256;
 
         // 3. 确保步数至少为1
         if (param->state.total_steps < 1) param->state.total_steps = 1;
@@ -296,17 +291,11 @@ uint8_t LightEffect_SequentialFadeIn_Strip(WS2812B_Strip_t *strip, LightEffect_S
     uint8_t g = (param->target_color_in.g * param->state.step_count) / param->state.total_steps;
     uint8_t b = (param->target_color_in.b * param->state.step_count) / param->state.total_steps;
     
-    if (strip->strip_id < STRIP_COUNT) {
-        volatile Strip_HMI_State_t *hmi_state = &g_hmi_states[strip->strip_id];
-        
-        if (!hmi_state->is_on) {
-            r = 0; g = 0; b = 0;
-        } else {
-            r = (uint32_t)r * hmi_state->brightness / 255;
-            g = (uint32_t)g * hmi_state->brightness / 255;
-            b = (uint32_t)b * hmi_state->brightness / 255;
-        }
-    }
+    // 直接应用亮度
+    volatile Strip_HMI_State_t *hmi_state = &g_hmi_states[strip->strip_id];
+    r = (uint32_t)r * hmi_state->brightness / 255;
+    g = (uint32_t)g * hmi_state->brightness / 255;
+    b = (uint32_t)b * hmi_state->brightness / 255;
 
     // 4. 刷新当前LED
     WS2812B_SetStripPixelColor(strip->strip_id, param->state.current_led, r, g, b);
@@ -349,13 +338,9 @@ uint8_t LightEffect_SequentialFadeOut_Strip(WS2812B_Strip_t *strip, LightEffect_
         if (base_total_steps == 0) base_total_steps = 1;
 
         // 2. 应用HMI速度控制
-        if (strip->strip_id < STRIP_COUNT) {
-            volatile Strip_HMI_State_t *hmi_state = &g_hmi_states[strip->strip_id];
-            // 速度值越大，乘数越小，最终步数越少，动画越快
-            param->state.total_steps = base_total_steps * (256 - hmi_state->speed) / 256;
-        } else {
-            param->state.total_steps = base_total_steps;
-        }
+        volatile Strip_HMI_State_t *hmi_state = &g_hmi_states[strip->strip_id];
+        // 速度值越大，乘数越小，最终步数越少，动画越快
+        param->state.total_steps = base_total_steps * (256 - hmi_state->speed) / 256;
 
         // 3. 确保步数至少为1
         if (param->state.total_steps < 1) param->state.total_steps = 1;
@@ -375,17 +360,11 @@ uint8_t LightEffect_SequentialFadeOut_Strip(WS2812B_Strip_t *strip, LightEffect_
     uint8_t g = (param->start_color_in.g * (param->state.total_steps - param->state.step_count)) / param->state.total_steps;
     uint8_t b = (param->start_color_in.b * (param->state.total_steps - param->state.step_count)) / param->state.total_steps;
     
-    if (strip->strip_id < STRIP_COUNT) {
-        volatile Strip_HMI_State_t *hmi_state = &g_hmi_states[strip->strip_id];
-        
-        if (!hmi_state->is_on) {
-            r = 0; g = 0; b = 0;
-        } else {
-            r = (uint32_t)r * hmi_state->brightness / 255;
-            g = (uint32_t)g * hmi_state->brightness / 255;
-            b = (uint32_t)b * hmi_state->brightness / 255;
-        }
-    }
+    // 直接应用亮度
+    volatile Strip_HMI_State_t *hmi_state = &g_hmi_states[strip->strip_id];
+    r = (uint32_t)r * hmi_state->brightness / 255;
+    g = (uint32_t)g * hmi_state->brightness / 255;
+    b = (uint32_t)b * hmi_state->brightness / 255;
 
     // 4. 刷新当前LED
     WS2812B_SetStripPixelColor(strip->strip_id, param->state.current_led, r, g, b);
@@ -424,31 +403,23 @@ uint8_t LightEffect_GlobalFadeIn_Strip(WS2812B_Strip_t *strip, LightEffect_Globa
         param->state.total_steps = param->fade_time / 20;
         if (param->state.total_steps == 0) param->state.total_steps = 1;
     }
-    // 应用HMI控制（开关、亮度和速度）
-    uint8_t r = 0, g = 0, b = 0;
-    if (strip->strip_id < STRIP_COUNT) {
-        volatile Strip_HMI_State_t *hmi_state = &g_hmi_states[strip->strip_id];
-        
-        // 应用速度：速度越快，总步数越少，动画越快
-        uint32_t effective_total_steps = param->state.total_steps * (256 - hmi_state->speed) / 256;
-        if (effective_total_steps < 1) effective_total_steps = 1;
-        
-        // 计算当前颜色（基于目标颜色和动画进度）
-        r = (param->target_color.r * param->state.step_count) / effective_total_steps;
-        g = (param->target_color.g * param->state.step_count) / effective_total_steps;
-        b = (param->target_color.b * param->state.step_count) / effective_total_steps;
-        
-        // 应用开关和亮度
-        if (!hmi_state->is_on) {
-            // 如果开关为关，则强制颜色为黑
-            r = 0; g = 0; b = 0;
-        } else {
-            // 如果开关为开，则应用亮度
-            r = (uint32_t)r * hmi_state->brightness / 255;
-            g = (uint32_t)g * hmi_state->brightness / 255;
-            b = (uint32_t)b * hmi_state->brightness / 255;
-        }
-    }
+    // 应用HMI控制（亮度和速度）
+    volatile Strip_HMI_State_t *hmi_state = &g_hmi_states[strip->strip_id];
+
+    // 应用速度：速度越快，总步数越少，动画越快
+    uint32_t effective_total_steps = param->state.total_steps * (256 - hmi_state->speed) / 256;
+    if (effective_total_steps < 1) effective_total_steps = 1;
+
+    // 计算当前颜色（基于目标颜色和动画进度）
+    uint8_t r = (param->target_color.r * param->state.step_count) / effective_total_steps;
+    uint8_t g = (param->target_color.g * param->state.step_count) / effective_total_steps;
+    uint8_t b = (param->target_color.b * param->state.step_count) / effective_total_steps;
+
+    // 应用亮度
+    r = (uint32_t)r * hmi_state->brightness / 255;
+    g = (uint32_t)g * hmi_state->brightness / 255;
+    b = (uint32_t)b * hmi_state->brightness / 255;
+
     for (uint16_t i = 0; i < strip->led_count; i++) {
         WS2812B_SetStripPixelColor(strip->strip_id, i, r, g, b);
         }
@@ -479,32 +450,23 @@ uint8_t LightEffect_GlobalFadeOut_Strip(WS2812B_Strip_t *strip, LightEffect_Glob
         param->state.total_steps = param->fade_time / 20;
         if (param->state.total_steps == 0) param->state.total_steps = 1;
     }
-    // 应用HMI控制（开关、亮度和速度）
-    uint8_t r = 0, g = 0, b = 0;
-    if (strip->strip_id < STRIP_COUNT) {
-        volatile Strip_HMI_State_t *hmi_state = &g_hmi_states[strip->strip_id];
-        
-        // 应用速度：速度越快，总步数越少，动画越快
-        uint32_t effective_total_steps = param->state.total_steps * (256 - hmi_state->speed) / 256;
-        if (effective_total_steps < 1) effective_total_steps = 1;
-        
-        // 计算当前颜色（基于起始颜色和动画进度）
-        r = (param->start_color.r * (effective_total_steps - param->state.step_count)) / effective_total_steps;
-        g = (param->start_color.g * (effective_total_steps - param->state.step_count)) / effective_total_steps;
-        b = (param->start_color.b * (effective_total_steps - param->state.step_count)) / effective_total_steps;
-        
-        // 应用开关和亮度
-        if (!hmi_state->is_on) {
-            // 如果开关为关，则强制颜色为黑
-            r = 0; g = 0; b = 0;
-        } else {
-            // 如果开关为开，则应用亮度
-            r = (uint32_t)r * hmi_state->brightness / 255;
-            g = (uint32_t)g * hmi_state->brightness / 255;
-            b = (uint32_t)b * hmi_state->brightness / 255;
-        }
-    }
-    
+    // 应用HMI控制（亮度和速度）
+    volatile Strip_HMI_State_t *hmi_state = &g_hmi_states[strip->strip_id];
+
+    // 应用速度：速度越快，总步数越少，动画越快
+    uint32_t effective_total_steps = param->state.total_steps * (256 - hmi_state->speed) / 256;
+    if (effective_total_steps < 1) effective_total_steps = 1;
+
+    // 计算当前颜色（基于起始颜色和动画进度）
+    uint8_t r = (param->start_color.r * (effective_total_steps - param->state.step_count)) / effective_total_steps;
+    uint8_t g = (param->start_color.g * (effective_total_steps - param->state.step_count)) / effective_total_steps;
+    uint8_t b = (param->start_color.b * (effective_total_steps - param->state.step_count)) / effective_total_steps;
+
+    // 应用亮度
+    r = (uint32_t)r * hmi_state->brightness / 255;
+    g = (uint32_t)g * hmi_state->brightness / 255;
+    b = (uint32_t)b * hmi_state->brightness / 255;
+
     // 应用颜色到所有LED
     for (uint16_t i = 0; i < strip->led_count; i++) {
         WS2812B_SetStripPixelColor(strip->strip_id, i, r, g, b);
