@@ -1,9 +1,12 @@
 #ifndef __LIGHTEFFECTS_H
 #define __LIGHTEFFECTS_H
 
-#include "main.h"  // 为了访问 ColorParam_t 和 Strip_HMI_State_t
+#include "main.h"  // 为了访问 ColorParam_t
 #include <stdint.h>
 #include "WS2812B.h"
+
+// V8.0: 包含main.h以获取Strip_Control_State_t和ColorParam_t的定义
+#include "main.h"
 
 
 // ================== 全局通用状态宏定义 ==================
@@ -99,11 +102,9 @@ typedef struct {
     uint16_t fade_time_ms;           // 渐变时间（ms）
 } LightEffect_ColorTransition_Param_t;
 
-// ================== 全局变量声明 ==================
-extern LightEffect_State fade_in_state;
-extern LightEffect_State fade_out_state;
-extern uint8_t current_step;
-extern ColorParam_t target_color;
+// ================== 控制状态结构体 ==================
+// V8.0: 控制状态结构体已移动到应用层，这里只保留前向声明
+// 使用Strip_HMI_State_t作为控制状态的统一接口
 
 // ================== 基础灯效函数声明 ==================
 
@@ -227,43 +228,51 @@ void LightEffect_System_Init_Strip(uint8_t strip_id, LightEffect_State *fade_in,
 /**
  * 功能：多灯带strip全体渐亮动画
  * 参数：
- *   strip_id —— 灯带编号
- *   target_color —— 目标颜色
- *   fade_time —— 渐变时间（ms）
+ *   strip —— 灯带指针
+ *   param —— 动画参数结构体指针
+ *   ctrl_state —— 控制状态指针
+ * 返回：动画状态（EFFECT_RUNNING 或 EFFECT_COMPLETE）
  */
-uint8_t LightEffect_GlobalFadeIn_Strip(WS2812B_Strip_t *strip, LightEffect_GlobalFade_Param_t *param);
+uint8_t LightEffect_GlobalFadeIn_Strip(WS2812B_Strip_t *strip, LightEffect_GlobalFade_Param_t *param, const Strip_Control_State_t *ctrl_state);
 
 /**
  * 功能：多灯带strip全体渐灭动画
  * 参数：
- *   strip_id —— 灯带编号
- *   start_color —— 起始颜色
- *   fade_time —— 渐变时间（ms）
+ *   strip —— 灯带指针
+ *   param —— 动画参数结构体指针
+ *   ctrl_state —— 控制状态指针
+ * 返回：动画状态（EFFECT_RUNNING 或 EFFECT_COMPLETE）
  */
-uint8_t LightEffect_GlobalFadeOut_Strip(WS2812B_Strip_t *strip, LightEffect_GlobalFade_Param_t *param);
+uint8_t LightEffect_GlobalFadeOut_Strip(WS2812B_Strip_t *strip, LightEffect_GlobalFade_Param_t *param, const Strip_Control_State_t *ctrl_state);
 
 /**
  * 功能：多灯带strip逐点渐亮动画
  * 参数：
  *   strip —— 灯带指针
  *   param —— 动画参数结构体指针
+ *   ctrl_state —— 控制状态指针
+ * 返回：动画状态（EFFECT_RUNNING 或 EFFECT_COMPLETE）
  */
-uint8_t LightEffect_SequentialFadeIn_Strip(WS2812B_Strip_t *strip, LightEffect_SequentialFade_Param_t *param);
+uint8_t LightEffect_SequentialFadeIn_Strip(WS2812B_Strip_t *strip, LightEffect_SequentialFade_Param_t *param, const Strip_Control_State_t *ctrl_state);
 
 /**
  * 功能：多灯带strip逐点渐灭动画
  * 参数：
  *   strip —— 灯带指针
  *   param —— 动画参数结构体指针
+ *   ctrl_state —— 控制状态指针
+ * 返回：动画状态（EFFECT_RUNNING 或 EFFECT_COMPLETE）
  */
-uint8_t LightEffect_SequentialFadeOut_Strip(WS2812B_Strip_t *strip, LightEffect_SequentialFade_Param_t *param);
+uint8_t LightEffect_SequentialFadeOut_Strip(WS2812B_Strip_t *strip, LightEffect_SequentialFade_Param_t *param, const Strip_Control_State_t *ctrl_state);
 
 /**
  * 功能：多灯带strip颜色渐变插值动画
  * 参数：
  *   strip —— 灯带指针
  *   param —— 动画参数结构体指针
+ *   ctrl_state —— 控制状态指针
+ * 返回：动画状态（EFFECT_RUNNING 或 EFFECT_COMPLETE）
  */
-uint8_t LightEffect_ColorTransition_Strip(WS2812B_Strip_t *strip, LightEffect_ColorTransition_Param_t *param);
+uint8_t LightEffect_ColorTransition_Strip(WS2812B_Strip_t *strip, LightEffect_ColorTransition_Param_t *param, const Strip_Control_State_t *ctrl_state);
 
 #endif // __LIGHTEFFECTS_H

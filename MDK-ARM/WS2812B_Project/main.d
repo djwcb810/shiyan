@@ -38,4 +38,3 @@ ws2812b_project\main.o: ../Core/Inc/tim.h
 ws2812b_project\main.o: ../Core/Inc/usart.h
 ws2812b_project\main.o: D:\Keil_v5\ARM\ARMCC\Bin\..\include\stdio.h
 ws2812b_project\main.o: D:\Keil_v5\ARM\ARMCC\Bin\..\include\string.h
-ws2812b_project\main.o: ../Core/Inc/Red_nec.h

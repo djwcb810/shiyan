@@ -1,3 +1,28 @@
+/**********************************************************************************
+ * @file    Red_nec.c
+ * @brief   红外遥控(NEC协议)解码与处理模块
+ *
+ * --- 恢复功能简明指南 ---
+ *
+ * 1. **定义接口**:
+ *    - 在 `Red_nec.h` 中添加查询函数声明: `uint8_t IR_Get_Key(void);` (0为无效键)。
+ *
+ * 2. **实现接口**:
+ *    - 在 `Red_nec.c` 中定义一个静态全局变量 `g_ir_key` 用于存储新键值。
+ *    - 修改 `hx1838_proc()`，使其在解码成功时更新 `g_ir_key`，而不是直接处理业务。
+ *    - 实现 `IR_Get_Key()`，让它返回 `g_ir_key` 的值，并在返回后将其清零。
+ *
+ * 3. **恢复调用**:
+ *    - 在 `main.c` 中，取消对 `Red_nec.h` 头文件、`hx1838_cap_start()` 初始化
+ *      以及 `HX1838_demo()` 主循环调用的注释。
+ *
+ * 4. **编写逻辑**:
+ *    - 在 `main.c` 的 `while(1)` 循环中，调用 `IR_Get_Key()` 获取键值。
+ *    - 使用 `if` 或 `switch-case` 判断获取到的键值，并安全地修改 `g_hmi_states`
+ *      中的状态变量，从而通过已有的HMI逻辑来间接控制灯效。
+ *
+ **********************************************************************************/
+
 #include "main.h"
 #include "tim.h"
 #include "gpio.h"
@@ -9,8 +34,8 @@
 #include "usart.h"
 #include "LightEffects.h"
 
-// 外部变量声明，用于颜色控制
-extern ColorParam_t current_color;
+// 外部变量声明已移除，改为通过接口交互
+// extern ColorParam_t current_color;  // 已注释掉，解耦与主模块的依赖
 
 #define  RX_DBG_EN   0
 
@@ -203,6 +228,7 @@ void hx1838_proc(uint8_t res)
     {   
         return;
     }      
+    /* 注释掉与主模块的耦合代码，改为通过接口交互
     switch(rx.data._rev.key_val)
     {
         case 162:
@@ -226,8 +252,8 @@ void hx1838_proc(uint8_t res)
         default:
             printf("未知按键: %d\r\n", rx.data._rev.key_val);
             break;
-        
     }
+    */
 }
 
 void HX1838_demo(void)

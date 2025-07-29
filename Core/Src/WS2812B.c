@@ -45,6 +45,7 @@ void WS2812B_Multi_Init(void)
     for (uint8_t i = 0; i < WS2812B_STRIP_COUNT; i++)
     {
         ws2812b_multi.strips[i].strip_id = i;
+        ws2812b_multi.strips[i].id = i;  // 设置硬件ID，与strip_id保持一致
         ws2812b_multi.strips[i].is_active = 1;
         ws2812b_multi.strips[i].frameBufferCounter = 0;
         

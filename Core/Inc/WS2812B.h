@@ -36,7 +36,8 @@ typedef struct {
     uint16_t led_count;            // 该灯带的LED数量
     uint16_t buffer_size;          // PWM缓冲区大小
     uint8_t is_active;             // 灯带是否激活
-    uint8_t strip_id;              // 灯带ID
+    uint8_t strip_id;              // 灯带唯一ID (0,1,2...)
+    uint8_t id;                    // 硬件ID，与strip_id相同，用于上层应用访问
     DMA_HandleTypeDef* hdma;       // 对应DMA句柄
     TIM_HandleTypeDef* htim;       // 对应定时器句柄
     uint32_t tim_channel;          // 定时器通道号

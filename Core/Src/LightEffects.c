@@ -42,9 +42,6 @@
 // ================== 全局变量定义 ==================
 static uint8_t color_mode = 1; // 1-橙黄 2-深橙 3-淡黄 4-关闭
 
-// 外部变量声明
-extern volatile uint8_t g_strip0_brightness; // strip0的亮度控制变量
-
 // ================== 辅助工具类函数 ==================
 
 
@@ -246,15 +243,16 @@ void LightEffect_System_Init_Strip(uint8_t strip_id, LightEffect_State *fade_in,
 }
 
 /**
- * 功能：多灯带strip逐点渐亮动画（接口已统一，未做非阻塞重构）
+ * 功能：多灯带strip逐点渐亮动画（V8.0重构，使用控制状态参数）
  * 参数：
  *   strip —— 指向本灯带结构体
  *   param —— 指向动画参数结构体（含状态、进度、目标颜色等）
+ *   ctrl_state —— 控制状态指针
  * 返回值：
  *   EFFECT_RUNNING —— 动画未完成
  *   EFFECT_COMPLETE —— 动画已完成
  */
-uint8_t LightEffect_SequentialFadeIn_Strip(WS2812B_Strip_t *strip, LightEffect_SequentialFade_Param_t *param) {
+uint8_t LightEffect_SequentialFadeIn_Strip(WS2812B_Strip_t *strip, LightEffect_SequentialFade_Param_t *param, const Strip_Control_State_t *ctrl_state) {
     // 非阻塞顺序渐亮动画推进函数
     // 每次调用只推进当前LED的一个渐变步，所有状态封装在param->state
     // 返回EFFECT_RUNNING或EFFECT_COMPLETE
@@ -266,10 +264,9 @@ uint8_t LightEffect_SequentialFadeIn_Strip(WS2812B_Strip_t *strip, LightEffect_S
         uint32_t base_total_steps = param->fade_time / SYSTEM_TICK_MS;
         if (base_total_steps == 0) base_total_steps = 1;
 
-        // 2. 应用HMI速度控制
-        volatile Strip_HMI_State_t *hmi_state = &g_hmi_states[strip->strip_id];
-        // 速度值越大，乘数越小，最终步数越少，动画越快
-        param->state.total_steps = base_total_steps * (256 - hmi_state->speed) / 256;
+        // 2. 应用控制状态中的速度参数
+        // 速度值范围1-100，值越大动画越快（步数越少）
+        param->state.total_steps = base_total_steps * (101 - ctrl_state->speed) / 100;
 
         // 3. 确保步数至少为1
         if (param->state.total_steps < 1) param->state.total_steps = 1;
@@ -291,11 +288,10 @@ uint8_t LightEffect_SequentialFadeIn_Strip(WS2812B_Strip_t *strip, LightEffect_S
     uint8_t g = (param->target_color_in.g * param->state.step_count) / param->state.total_steps;
     uint8_t b = (param->target_color_in.b * param->state.step_count) / param->state.total_steps;
     
-    // 直接应用亮度
-    volatile Strip_HMI_State_t *hmi_state = &g_hmi_states[strip->strip_id];
-    r = (uint32_t)r * hmi_state->brightness / 255;
-    g = (uint32_t)g * hmi_state->brightness / 255;
-    b = (uint32_t)b * hmi_state->brightness / 255;
+    // 应用控制状态中的亮度
+    r = (uint32_t)r * ctrl_state->brightness / 255;
+    g = (uint32_t)g * ctrl_state->brightness / 255;
+    b = (uint32_t)b * ctrl_state->brightness / 255;
 
     // 4. 刷新当前LED
     WS2812B_SetStripPixelColor(strip->strip_id, param->state.current_led, r, g, b);
@@ -306,8 +302,11 @@ uint8_t LightEffect_SequentialFadeIn_Strip(WS2812B_Strip_t *strip, LightEffect_S
     if (param->state.step_count < param->state.total_steps) {
         return EFFECT_RUNNING;
     }
-    // 7. 最终设为目标色
-    WS2812B_SetStripPixelColor(strip->strip_id, param->state.current_led, param->target_color_in.r, param->target_color_in.g, param->target_color_in.b);
+    // 7. 最终设为目标色（应用亮度）
+    r = (uint32_t)param->target_color_in.r * ctrl_state->brightness / 255;
+    g = (uint32_t)param->target_color_in.g * ctrl_state->brightness / 255;
+    b = (uint32_t)param->target_color_in.b * ctrl_state->brightness / 255;
+    WS2812B_SetStripPixelColor(strip->strip_id, param->state.current_led, r, g, b);
     WS2812B_UpdateStrip(strip->strip_id);
     // 8. 切换到下一个LED
     param->state.current_led = LightEffect_GetNextLED(strip, param->state.current_led, param->state.direction);
@@ -317,15 +316,19 @@ uint8_t LightEffect_SequentialFadeIn_Strip(WS2812B_Strip_t *strip, LightEffect_S
 }
 
 /**
- * 功能：多灯带strip逐点渐灭动画（接口已统一，未做非阻塞重构）
+ * 功能：多灯带strip逐点渐灭动画（V8.0重构，使用控制状态参数）
  * 参数：
  *   strip —— 指向本灯带结构体
  *   param —— 指向动画参数结构体（含状态、进度、起始颜色等）
+ *   ctrl_state —— 控制状态指针
  * 返回值：
  *   EFFECT_RUNNING —— 动画未完成
  *   EFFECT_COMPLETE —— 动画已完成
+ * 说明：
+ *   - 动画速度由控制状态中的speed参数控制
+ *   - 速度值范围1-100，值越大动画越快
  */
-uint8_t LightEffect_SequentialFadeOut_Strip(WS2812B_Strip_t *strip, LightEffect_SequentialFade_Param_t *param) {
+uint8_t LightEffect_SequentialFadeOut_Strip(WS2812B_Strip_t *strip, LightEffect_SequentialFade_Param_t *param, const Strip_Control_State_t *ctrl_state) {
     // 非阻塞顺序渐灭动画推进函数
     // 每次调用只推进当前LED的一个渐变步，所有状态封装在param->state
     // 返回EFFECT_RUNNING或EFFECT_COMPLETE
@@ -337,10 +340,11 @@ uint8_t LightEffect_SequentialFadeOut_Strip(WS2812B_Strip_t *strip, LightEffect_
         uint32_t base_total_steps = param->fade_time / SYSTEM_TICK_MS;
         if (base_total_steps == 0) base_total_steps = 1;
 
-        // 2. 应用HMI速度控制
-        volatile Strip_HMI_State_t *hmi_state = &g_hmi_states[strip->strip_id];
+        // 2. 应用控制状态中的速度参数
+        // 确保速度值在1-100范围内
+        uint8_t speed = (ctrl_state->speed > 100) ? 100 : (ctrl_state->speed < 1) ? 1 : ctrl_state->speed;
         // 速度值越大，乘数越小，最终步数越少，动画越快
-        param->state.total_steps = base_total_steps * (256 - hmi_state->speed) / 256;
+        param->state.total_steps = base_total_steps * (101 - speed) / 100;
 
         // 3. 确保步数至少为1
         if (param->state.total_steps < 1) param->state.total_steps = 1;
@@ -348,36 +352,41 @@ uint8_t LightEffect_SequentialFadeOut_Strip(WS2812B_Strip_t *strip, LightEffect_
         param->state.is_running = 1;
         param->state.current_led = 0;
         param->state.step_count = 0;
-        
     }
+    
     // 2. 判断是否所有LED已完成
     if (param->state.current_led >= led_count || param->state.current_led == 0xFF) {
         param->state.is_running = 0;
         return EFFECT_COMPLETE;
     }
-    // 3. 计算当前LED的颜色值（线性渐灭）
-    uint8_t r = (param->start_color_in.r * (param->state.total_steps - param->state.step_count)) / param->state.total_steps;
-    uint8_t g = (param->start_color_in.g * (param->state.total_steps - param->state.step_count)) / param->state.total_steps;
-    uint8_t b = (param->start_color_in.b * (param->state.total_steps - param->state.step_count)) / param->state.total_steps;
     
-    // 直接应用亮度
-    volatile Strip_HMI_State_t *hmi_state = &g_hmi_states[strip->strip_id];
-    r = (uint32_t)r * hmi_state->brightness / 255;
-    g = (uint32_t)g * hmi_state->brightness / 255;
-    b = (uint32_t)b * hmi_state->brightness / 255;
+    // 3. 计算当前LED的颜色值（线性渐灭）
+    uint32_t remaining_steps = param->state.total_steps - param->state.step_count;
+    uint8_t r = (param->start_color_in.r * remaining_steps) / param->state.total_steps;
+    uint8_t g = (param->start_color_in.g * remaining_steps) / param->state.total_steps;
+    uint8_t b = (param->start_color_in.b * remaining_steps) / param->state.total_steps;
+    
+    // 应用控制状态中的亮度
+    r = (uint32_t)r * ctrl_state->brightness / 255;
+    g = (uint32_t)g * ctrl_state->brightness / 255;
+    b = (uint32_t)b * ctrl_state->brightness / 255;
 
     // 4. 刷新当前LED
     WS2812B_SetStripPixelColor(strip->strip_id, param->state.current_led, r, g, b);
     WS2812B_UpdateStrip(strip->strip_id);
+    
     // 5. 推进步数
     param->state.step_count++;
+    
     // 6. 判断当前LED是否渐变完成
     if (param->state.step_count < param->state.total_steps) {
         return EFFECT_RUNNING;
     }
+    
     // 7. 最终设为熄灭
     WS2812B_SetStripPixelColor(strip->strip_id, param->state.current_led, 0, 0, 0);
     WS2812B_UpdateStrip(strip->strip_id);
+    
     // 8. 切换到下一个LED
     param->state.current_led = LightEffect_GetNextLED(strip, param->state.current_led, param->state.direction);
     param->state.step_count = 0;
@@ -386,86 +395,40 @@ uint8_t LightEffect_SequentialFadeOut_Strip(WS2812B_Strip_t *strip, LightEffect_
 }
 
 /**
- * 功能：多灯带strip全体渐亮动画（非阻塞重构，每次调用只推进一帧）
+ * 功能：多灯带strip全体渐亮动画（V8.0重构，使用控制状态参数）
  * 参数：
  *   strip —— 指向本灯带结构体
  *   param —— 指向动画参数结构体（含目标颜色、渐变时间等）
+ *   ctrl_state —— 控制状态指针
  * 返回值：
  *   EFFECT_RUNNING —— 动画未完成
  *   EFFECT_COMPLETE —— 动画已完成
+ * 说明：
+ *   - 动画总时长和颜色变化速度由控制状态中的speed参数控制
+ *   - 速度值范围1-100，值越大动画越快
  */
-uint8_t LightEffect_GlobalFadeIn_Strip(WS2812B_Strip_t *strip, LightEffect_GlobalFade_Param_t *param)
+uint8_t LightEffect_GlobalFadeIn_Strip(WS2812B_Strip_t *strip, LightEffect_GlobalFade_Param_t *param, const Strip_Control_State_t *ctrl_state)
 {
-    // 初始化进度
+    // 计算动画总步数，基于控制状态中的速度参数
+    // 速度越快，总步数越少，动画越快完成
+    uint32_t total_steps = (param->fade_time / SYSTEM_TICK_MS) * (101 - ctrl_state->speed) / 100;
+    if (total_steps < 1) total_steps = 1; // 确保至少有1步
+
+    // 首次运行时，初始化状态
     if (!param->state.is_running) {
         param->state.is_running = 1;
         param->state.step_count = 0;
-        param->state.total_steps = param->fade_time / 20;
-        if (param->state.total_steps == 0) param->state.total_steps = 1;
     }
-    // 应用HMI控制（亮度和速度）
-    volatile Strip_HMI_State_t *hmi_state = &g_hmi_states[strip->strip_id];
+    
+    // 计算当前步的颜色值
+    uint8_t r = (param->target_color.r * param->state.step_count) / total_steps;
+    uint8_t g = (param->target_color.g * param->state.step_count) / total_steps;
+    uint8_t b = (param->target_color.b * param->state.step_count) / total_steps;
 
-    // 应用速度：速度越快，总步数越少，动画越快
-    uint32_t effective_total_steps = param->state.total_steps * (256 - hmi_state->speed) / 256;
-    if (effective_total_steps < 1) effective_total_steps = 1;
-
-    // 计算当前颜色（基于目标颜色和动画进度）
-    uint8_t r = (param->target_color.r * param->state.step_count) / effective_total_steps;
-    uint8_t g = (param->target_color.g * param->state.step_count) / effective_total_steps;
-    uint8_t b = (param->target_color.b * param->state.step_count) / effective_total_steps;
-
-    // 应用亮度
-    r = (uint32_t)r * hmi_state->brightness / 255;
-    g = (uint32_t)g * hmi_state->brightness / 255;
-    b = (uint32_t)b * hmi_state->brightness / 255;
-
-    for (uint16_t i = 0; i < strip->led_count; i++) {
-        WS2812B_SetStripPixelColor(strip->strip_id, i, r, g, b);
-        }
-    WS2812B_UpdateStrip(strip->strip_id);
-    param->state.step_count++;
-    if (param->state.step_count > param->state.total_steps) {
-        param->state.is_running = 0;
-        return EFFECT_COMPLETE;
-    }
-    return EFFECT_RUNNING;
-}
-
-/**
- * 功能：多灯带strip全体渐灭动画（非阻塞重构，每次调用只推进一帧）
- * 参数：
- *   strip —— 指向本灯带结构体
- *   param —— 指向动画参数结构体（含起始颜色、渐变时间等）
- * 返回值：
- *   EFFECT_RUNNING —— 动画未完成
- *   EFFECT_COMPLETE —— 动画已完成
- */
-uint8_t LightEffect_GlobalFadeOut_Strip(WS2812B_Strip_t *strip, LightEffect_GlobalFade_Param_t *param)
-{
-    // 初始化进度
-    if (!param->state.is_running) {
-        param->state.is_running = 1;
-        param->state.step_count = 0;
-        param->state.total_steps = param->fade_time / 20;
-        if (param->state.total_steps == 0) param->state.total_steps = 1;
-    }
-    // 应用HMI控制（亮度和速度）
-    volatile Strip_HMI_State_t *hmi_state = &g_hmi_states[strip->strip_id];
-
-    // 应用速度：速度越快，总步数越少，动画越快
-    uint32_t effective_total_steps = param->state.total_steps * (256 - hmi_state->speed) / 256;
-    if (effective_total_steps < 1) effective_total_steps = 1;
-
-    // 计算当前颜色（基于起始颜色和动画进度）
-    uint8_t r = (param->start_color.r * (effective_total_steps - param->state.step_count)) / effective_total_steps;
-    uint8_t g = (param->start_color.g * (effective_total_steps - param->state.step_count)) / effective_total_steps;
-    uint8_t b = (param->start_color.b * (effective_total_steps - param->state.step_count)) / effective_total_steps;
-
-    // 应用亮度
-    r = (uint32_t)r * hmi_state->brightness / 255;
-    g = (uint32_t)g * hmi_state->brightness / 255;
-    b = (uint32_t)b * hmi_state->brightness / 255;
+    // 应用亮度控制
+    r = (uint32_t)r * ctrl_state->brightness / 255;
+    g = (uint32_t)g * ctrl_state->brightness / 255;
+    b = (uint32_t)b * ctrl_state->brightness / 255;
 
     // 应用颜色到所有LED
     for (uint16_t i = 0; i < strip->led_count; i++) {
@@ -473,9 +436,11 @@ uint8_t LightEffect_GlobalFadeOut_Strip(WS2812B_Strip_t *strip, LightEffect_Glob
     }
     WS2812B_UpdateStrip(strip->strip_id);
     
-    // 更新动画状态
+    // 更新步数计数器
     param->state.step_count++;
-    if (param->state.step_count > param->state.total_steps) {
+    
+    // 检查动画是否完成
+    if (param->state.step_count > total_steps) {
         param->state.is_running = 0;
         return EFFECT_COMPLETE;
     }
@@ -483,15 +448,72 @@ uint8_t LightEffect_GlobalFadeOut_Strip(WS2812B_Strip_t *strip, LightEffect_Glob
 }
 
 /**
- * 功能：多灯带strip颜色渐变插值动画（接口已统一，未做非阻塞重构）
+ * 功能：多灯带strip全体渐灭动画（V8.0重构，使用控制状态参数）
  * 参数：
  *   strip —— 指向本灯带结构体
- *   param —— 指向动画参数结构体（含起始颜色、目标颜色、渐变时间等）
+ *   param —— 指向动画参数结构体（含起始颜色、渐变时间等）
+ *   ctrl_state —— 控制状态指针
  * 返回值：
  *   EFFECT_RUNNING —— 动画未完成
  *   EFFECT_COMPLETE —— 动画已完成
+ * 说明：
+ *   - 动画总时长和颜色变化速度由控制状态中的speed参数控制
+ *   - 速度值范围1-100，值越大动画越快
  */
-uint8_t LightEffect_ColorTransition_Strip(WS2812B_Strip_t *strip, LightEffect_ColorTransition_Param_t *param) {
+uint8_t LightEffect_GlobalFadeOut_Strip(WS2812B_Strip_t *strip, LightEffect_GlobalFade_Param_t *param, const Strip_Control_State_t *ctrl_state)
+{
+    // 计算动画总步数，基于控制状态中的速度参数
+    // 速度越快，总步数越少，动画越快完成
+    uint32_t total_steps = (param->fade_time / SYSTEM_TICK_MS) * (101 - ctrl_state->speed) / 100;
+    if (total_steps < 1) total_steps = 1; // 确保至少有1步
+
+    // 首次运行时，初始化状态
+    if (!param->state.is_running) {
+        param->state.is_running = 1;
+        param->state.step_count = 0;
+    }
+    
+    // 计算当前步的颜色值（从起始颜色渐变到黑色）
+    uint8_t r = param->start_color.r * (total_steps - param->state.step_count) / total_steps;
+    uint8_t g = param->start_color.g * (total_steps - param->state.step_count) / total_steps;
+    uint8_t b = param->start_color.b * (total_steps - param->state.step_count) / total_steps;
+
+    // 应用亮度控制
+    r = (uint32_t)r * ctrl_state->brightness / 255;
+    g = (uint32_t)g * ctrl_state->brightness / 255;
+    b = (uint32_t)b * ctrl_state->brightness / 255;
+
+    // 应用颜色到所有LED
+    for (uint16_t i = 0; i < strip->led_count; i++) {
+        WS2812B_SetStripPixelColor(strip->strip_id, i, r, g, b);
+    }
+    WS2812B_UpdateStrip(strip->strip_id);
+    
+    // 更新步数计数器
+    param->state.step_count++;
+    
+    // 检查动画是否完成
+    if (param->state.step_count > total_steps) {
+        param->state.is_running = 0;
+        return EFFECT_COMPLETE;
+    }
+    return EFFECT_RUNNING;
+}
+
+/**
+ * 功能：多灯带strip颜色渐变插值动画（V8.0重构，使用控制状态参数）
+ * 参数：
+ *   strip —— 指向本灯带结构体
+ *   param —— 指向动画参数结构体（含起始颜色、目标颜色、渐变时间等）
+ *   ctrl_state —— 控制状态指针
+ * 返回值：
+ *   EFFECT_RUNNING —— 动画未完成
+ *   EFFECT_COMPLETE —— 动画已完成
+ * 说明：
+ *   - 动画速度由控制状态中的speed参数控制
+ *   - 亮度由控制状态中的brightness参数控制
+ */
+uint8_t LightEffect_ColorTransition_Strip(WS2812B_Strip_t *strip, LightEffect_ColorTransition_Param_t *param, const Strip_Control_State_t *ctrl_state) {
     // 非阻塞颜色插值动画推进函数
     // 每次调用只推进一帧，所有状态封装在param->state
     // 返回EFFECT_RUNNING或EFFECT_COMPLETE
@@ -513,9 +535,13 @@ uint8_t LightEffect_ColorTransition_Strip(WS2812B_Strip_t *strip, LightEffect_Co
     param->state.current_color.r = r;
     param->state.current_color.g = g;
     param->state.current_color.b = b;
-    // 3. 刷新所有LED为当前颜色
+    // 3. 应用控制状态中的亮度并刷新所有LED
+    uint8_t brightness_r = (uint32_t)r * ctrl_state->brightness / 255;
+    uint8_t brightness_g = (uint32_t)g * ctrl_state->brightness / 255;
+    uint8_t brightness_b = (uint32_t)b * ctrl_state->brightness / 255;
+    
     for (uint16_t i = 0; i < led_count; i++) {
-        WS2812B_SetStripPixelColor(strip->strip_id, i, r, g, b);
+        WS2812B_SetStripPixelColor(strip->strip_id, i, brightness_r, brightness_g, brightness_b);
     }
     WS2812B_UpdateStrip(strip->strip_id);
     // 4. 推进步数
@@ -524,14 +550,16 @@ uint8_t LightEffect_ColorTransition_Strip(WS2812B_Strip_t *strip, LightEffect_Co
     if (param->state.step_count > param->state.total_steps) {
         param->state.is_running = 0;
         param->state.current_color = param->end_color;
-        // 最终再刷新一次，确保到位
+        // 最终再刷新一次，确保到位，并应用亮度控制
+        uint8_t final_r = (uint32_t)param->end_color.r * ctrl_state->brightness / 255;
+        uint8_t final_g = (uint32_t)param->end_color.g * ctrl_state->brightness / 255;
+        uint8_t final_b = (uint32_t)param->end_color.b * ctrl_state->brightness / 255;
+        
         for (uint16_t i = 0; i < led_count; i++) {
-            WS2812B_SetStripPixelColor(strip->strip_id, i, param->end_color.r, param->end_color.g, param->end_color.b);
+            WS2812B_SetStripPixelColor(strip->strip_id, i, final_r, final_g, final_b);
         }
         WS2812B_UpdateStrip(strip->strip_id);
         return EFFECT_COMPLETE;
     }
     return EFFECT_RUNNING;
     }
-
-

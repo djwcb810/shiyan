@@ -28,7 +28,7 @@
 #include "usart.h"
 #include <string.h>  // 为了使用 memset 函数
 // #include "key.h"
-#include "Red_nec.h"
+// #include "Red_nec.h"  // 红外功能已禁用
 
 // ========== 多灯带动画状态结构体与上下文 ==========
 // 动画类型枚举（精简版，仅保留现有strip动画类型）
@@ -118,10 +118,16 @@ typedef struct {
 
 
 
-// 灯带HMI状态数组
-volatile Strip_HMI_State_t g_hmi_states[STRIP_COUNT] = {
-    {255, 128, 1},  // 灯带0默认值：全亮，中速，颜色索引0
-    {255, 128, 3}   // 灯带1默认值：全亮，中速，颜色索引0
+// V8.0: HMI的原始输入状态
+static volatile Strip_Control_State_t g_hmi_states[STRIP_COUNT] = {
+    {255, 50, 1},  // 灯带0默认值：全亮，中速，颜色索引1
+    {255, 50, 3}   // 灯带1默认值：全亮，中速，颜色索引3
+};
+
+// V8.0: 应用层最终采纳的控制状态
+static Strip_Control_State_t g_app_control_states[STRIP_COUNT] = {
+    {255, 50, 1},  // 灯带0默认值
+    {255, 50, 3}   // 灯带1默认值
 };
 
 // ==================== 新版统一颜色库 START ====================
@@ -174,7 +180,38 @@ void SystemClock_Config(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+// V8.0: 更新为应用层状态
 static uint8_t next_strip_to_update = 0;
+
+/**
+ * @brief 获取应用层控制状态
+ * @param strip_id 灯带ID
+ * @return 控制状态指针
+ */
+static inline const Strip_Control_State_t* GetAppControlState(uint8_t strip_id) {
+    return &g_app_control_states[strip_id];
+}
+
+/**
+ * @brief 同步HMI状态到应用层
+ */
+static void SyncHMIStateToAppLayer(void) {
+    static uint32_t last_sync_time = 0;
+    uint32_t current_time = HAL_GetTick();
+    
+    // 每50ms同步一次，避免频繁同步
+    if ((current_time - last_sync_time) < 50) {
+        return;
+    }
+    last_sync_time = current_time;
+    
+    for (int i = 0; i < STRIP_COUNT; i++) {
+        // 只同步变化的状态
+        if (memcmp((void*)&g_hmi_states[i], &g_app_control_states[i], sizeof(Strip_Control_State_t)) != 0) {
+            g_app_control_states[i] = g_hmi_states[i];
+        }
+    }
+}
 
 // --- HMI Command Handlers (Single Responsibility) ---
 
@@ -250,95 +287,149 @@ const uint16_t hmi_command_count = sizeof(hmi_commands) / sizeof(HMI_CommandMapp
 
 static void Effect_GlobalFade_Loop(WS2812B_Strip_t* strip_hw, App_Strip_Logic_t* strip_logic)
 {
-    switch(strip_logic->effect_stage) {
-        case EFFECT_STAGE_FADE_IN:
-            if (LightEffect_GlobalFadeIn_Strip(strip_hw, &strip_logic->global_fade_in_param) == EFFECT_COMPLETE) {
+    // V8.0: 使用应用层控制状态
+    const Strip_Control_State_t* ctrl_state = GetAppControlState(strip_hw->strip_id);
+    
+    // 根据当前阶段执行不同的动画
+    switch (strip_logic->effect_stage) {
+        case EFFECT_STAGE_FADE_IN: // 渐亮阶段
+            if (LightEffect_GlobalFadeIn_Strip(strip_hw, &strip_logic->global_fade_in_param, ctrl_state) == EFFECT_COMPLETE) {
                 strip_logic->effect_stage = EFFECT_STAGE_HOLD;
-                strip_logic->effect_timer = 0;
+                strip_logic->effect_timer = HAL_GetTick();
             }
             break;
-        case EFFECT_STAGE_HOLD:
-            strip_logic->effect_timer += SYSTEM_TICK_MS;
-            if(strip_logic->effect_timer >= 2000) {
+            
+        case EFFECT_STAGE_HOLD: // 常亮阶段
+            if ((HAL_GetTick() - strip_logic->effect_timer) >= HOLD_TIME_MS) {
                 strip_logic->effect_stage = EFFECT_STAGE_FADE_OUT;
             }
             break;
-        case EFFECT_STAGE_FADE_OUT:
-            if (LightEffect_GlobalFadeOut_Strip(strip_hw, &strip_logic->global_fade_out_param) == EFFECT_COMPLETE) {
+            
+        case EFFECT_STAGE_FADE_OUT: // 渐灭阶段
+            if (LightEffect_GlobalFadeOut_Strip(strip_hw, &strip_logic->global_fade_out_param, ctrl_state) == EFFECT_COMPLETE) {
                 strip_logic->effect_stage = EFFECT_STAGE_WAIT;
-                strip_logic->effect_timer = 0;
+                strip_logic->effect_timer = HAL_GetTick();
             }
             break;
-        case EFFECT_STAGE_WAIT:
-            strip_logic->effect_timer += SYSTEM_TICK_MS;
-            if(strip_logic->effect_timer >= 1000) {
+            
+        case EFFECT_STAGE_WAIT: // 等待阶段
+            if ((HAL_GetTick() - strip_logic->effect_timer) >= WAIT_TIME_MS) {
                 strip_logic->effect_stage = EFFECT_STAGE_FADE_IN;
+                // 重新初始化渐亮参数
+                LightEffect_Init(&strip_logic->global_fade_in_param.state, 0, 0, 0, FADE_TIME_MS, 0, LE_DIR_LEFT_TO_RIGHT, LE_TYPE_NORMAL);
+                strip_logic->global_fade_in_param.target_color = g_color_library[ctrl_state->color_index];
+                strip_logic->global_fade_in_param.fade_time = FADE_TIME_MS;
             }
             break;
+            
         default:
             strip_logic->effect_stage = EFFECT_STAGE_FADE_IN;
+            // 初始化渐亮参数
+            LightEffect_Init(&strip_logic->global_fade_in_param.state, 0, 0, 0, FADE_TIME_MS, 0, LE_DIR_LEFT_TO_RIGHT, LE_TYPE_NORMAL);
+            strip_logic->global_fade_in_param.target_color = g_color_library[ctrl_state->color_index];
+            strip_logic->global_fade_in_param.fade_time = FADE_TIME_MS;
             break;
     }
 }
 
 static void Effect_SequentialFade_Loop(WS2812B_Strip_t* strip_hw, App_Strip_Logic_t* strip_logic)
 {
-    switch(strip_logic->effect_stage) {
-        case EFFECT_STAGE_FADE_IN:
-            if (LightEffect_SequentialFadeIn_Strip(strip_hw, &strip_logic->seq_fade_in_param) == EFFECT_COMPLETE) {
+    // V8.0: 使用应用层控制状态
+    const Strip_Control_State_t* ctrl_state = GetAppControlState(strip_hw->strip_id);
+    
+    // 根据当前阶段执行不同的动画
+    switch (strip_logic->effect_stage) {
+        case EFFECT_STAGE_FADE_IN: // 渐亮阶段
+            if (LightEffect_SequentialFadeIn_Strip(strip_hw, &strip_logic->seq_fade_in_param, ctrl_state) == EFFECT_COMPLETE) {
                 strip_logic->effect_stage = EFFECT_STAGE_HOLD;
-                strip_logic->effect_timer = 0;
+                strip_logic->effect_timer = HAL_GetTick();
             }
             break;
-        case EFFECT_STAGE_HOLD:
-            strip_logic->effect_timer += SYSTEM_TICK_MS;
-            if(strip_logic->effect_timer >= 2000) {
+            
+        case EFFECT_STAGE_HOLD: // 常亮阶段
+            if ((HAL_GetTick() - strip_logic->effect_timer) >= HOLD_TIME_MS) {
                 strip_logic->effect_stage = EFFECT_STAGE_FADE_OUT;
+                // 初始化渐灭参数
+                LightEffect_Init(&strip_logic->seq_fade_out_param.state, 0, 0, 0, FADE_TIME_MS, 0, LE_DIR_LEFT_TO_RIGHT, LE_TYPE_NORMAL);
+                strip_logic->seq_fade_out_param.start_color_in = g_color_library[ctrl_state->color_index];
+                strip_logic->seq_fade_out_param.fade_time = FADE_TIME_MS;
             }
             break;
-        case EFFECT_STAGE_FADE_OUT:
-            if (LightEffect_SequentialFadeOut_Strip(strip_hw, &strip_logic->seq_fade_out_param) == EFFECT_COMPLETE) {
+            
+        case EFFECT_STAGE_FADE_OUT: // 渐灭阶段
+            if (LightEffect_SequentialFadeOut_Strip(strip_hw, &strip_logic->seq_fade_out_param, ctrl_state) == EFFECT_COMPLETE) {
                 strip_logic->effect_stage = EFFECT_STAGE_WAIT;
-                strip_logic->effect_timer = 0;
+                strip_logic->effect_timer = HAL_GetTick();
             }
             break;
-        case EFFECT_STAGE_WAIT:
-            strip_logic->effect_timer += SYSTEM_TICK_MS;
-            if(strip_logic->effect_timer >= 1000) {
+            
+        case EFFECT_STAGE_WAIT: // 等待阶段
+            if ((HAL_GetTick() - strip_logic->effect_timer) >= WAIT_TIME_MS) {
                 strip_logic->effect_stage = EFFECT_STAGE_FADE_IN;
+                // 重新初始化渐亮参数
+                LightEffect_Init(&strip_logic->seq_fade_in_param.state, 0, 0, 0, FADE_TIME_MS, 0, LE_DIR_LEFT_TO_RIGHT, LE_TYPE_NORMAL);
+                strip_logic->seq_fade_in_param.target_color_in = g_color_library[ctrl_state->color_index];
+                strip_logic->seq_fade_in_param.fade_time = FADE_TIME_MS;
             }
             break;
+            
         default:
             strip_logic->effect_stage = EFFECT_STAGE_FADE_IN;
+            // 初始化渐亮参数
+            LightEffect_Init(&strip_logic->seq_fade_in_param.state, 0, 0, 0, FADE_TIME_MS, 0, LE_DIR_LEFT_TO_RIGHT, LE_TYPE_NORMAL);
+            strip_logic->seq_fade_in_param.target_color_in = g_color_library[ctrl_state->color_index];
+            strip_logic->seq_fade_in_param.fade_time = FADE_TIME_MS;
             break;
     }
 }
 
 static void ExecuteEffect(void)
 {
-    uint8_t i = next_strip_to_update;
-    WS2812B_Strip_t* strip_hw = &ws2812b_multi.strips[i];
-    App_Strip_Logic_t* strip_logic = &app_strip_logic[i];
-
-    // 根据当前灯带被分配的灯效类型，调用对应的脚本函数
-    switch (strip_logic->effect_type)
-    {
-        case STRIP_EFFECT_GLOBAL_FADE:
-        Effect_GlobalFade_Loop(strip_hw, strip_logic);
-            break;
-        
-        case STRIP_EFFECT_SEQUENTIAL_FADE:
-        Effect_SequentialFade_Loop(strip_hw, strip_logic);
-            break;
-
-        // 以后在这里添加新的case即可，非常方便
-        case STRIP_EFFECT_NONE:
-        default:
-            break;
+    static uint32_t last_exec_time = 0;
+    uint32_t current_time = HAL_GetTick();
+    
+    // 控制执行频率，避免频繁执行
+    if ((current_time - last_exec_time) < 30) { // 约30ms执行一次
+        return;
     }
-
-    // 轮询逻辑保持不变
-    next_strip_to_update = (next_strip_to_update + 1) % STRIP_COUNT;
+    last_exec_time = current_time;
+    
+    // V8.0: 同步HMI状态到应用层
+    SyncHMIStateToAppLayer();
+    
+    // 循环处理每个灯带
+    for (int i = 0; i < WS2812B_STRIP_COUNT; i++) {
+        WS2812B_Strip_t* strip_hw = &ws2812b_multi.strips[i];
+        if (strip_hw == NULL) continue;
+        
+        App_Strip_Logic_t* strip_logic = &app_strip_logic[i];
+        
+        // V8.0: 获取应用层控制状态
+        const Strip_Control_State_t* ctrl_state = GetAppControlState(strip_hw->strip_id);
+        
+        // 根据当前效果类型执行对应的效果循环
+        switch (strip_logic->effect_type) {
+            case STRIP_EFFECT_GLOBAL_FADE: // 全局渐亮/渐灭效果 (呼吸)
+                Effect_GlobalFade_Loop(strip_hw, strip_logic);
+                break;
+                
+            case STRIP_EFFECT_SEQUENTIAL_FADE: // 逐点渐亮/渐灭效果
+                Effect_SequentialFade_Loop(strip_hw, strip_logic);
+                break;
+                
+            default:
+                // 默认效果
+                strip_logic->effect_type = STRIP_EFFECT_GLOBAL_FADE;
+                // 初始化默认效果参数
+                LightEffect_Init(&strip_logic->global_fade_in_param.state, 0, 0, 0, FADE_TIME_MS, 0, LE_DIR_LEFT_TO_RIGHT, LE_TYPE_NORMAL);
+                strip_logic->global_fade_in_param.target_color = g_color_library[ctrl_state->color_index];
+                strip_logic->global_fade_in_param.fade_time = FADE_TIME_MS;
+                break;
+        }
+    }
+    
+    // 更新灯带显示
+    WS2812B_UpdateAllStrips();
 }
 /* USER CODE END 0 */
 
@@ -393,9 +484,9 @@ int main(void)
   HAL_UART_Receive_IT(&huart1, &g_rx_byte, 1);
   printf("HMI服务初始化完成...\r\n");
   
-  // 7. 红外接收初始化
-  hx1838_cap_start();
-  printf("红外接收初始化完成，等待信号...\r\n");
+  // 7. 红外接收初始化 (已禁用)
+  // hx1838_cap_start();
+  // printf("红外接收初始化完成，等待信号...\r\n");
   
   // 8. 灯效初始化
   WS2812B_Init();
@@ -499,8 +590,7 @@ int main(void)
     // }
     
     // ====== 红外接收主循环 ======
-    HX1838_demo();
-    
+    // HX1838_demo();  // 红外遥控功能已禁用  
     // ====== 灯效调度器主循环 ======
     if(g_scheduler_flag)
     {
@@ -509,13 +599,11 @@ int main(void)
             // 1. 从HMI状态机获取期望的目标颜色
             ColorParam_t hmi_color = g_color_library[g_hmi_states[i].color_index];
             
-            // 2. 关键修正：先比较"当前灯效颜色"与"HMI期望颜色"是否不同
-            if (app_strip_logic[i].color.r != hmi_color.r || 
-                app_strip_logic[i].color.g != hmi_color.g || 
-                app_strip_logic[i].color.b != hmi_color.b) {
+            // 2. 关键修正：先比较"应用层最终采纳的颜色"与"HMI期望颜色"是否不同
+            if (g_app_control_states[i].color_index != g_hmi_states[i].color_index) {
                 
-                // 3. 仅在颜色确实改变时，才更新当前灯效颜色，并重置动画到初始阶段
-                app_strip_logic[i].color = hmi_color;
+                // 3. 仅在颜色索引确实改变时，才更新应用层状态，并重置动画到初始阶段
+                g_app_control_states[i].color_index = g_hmi_states[i].color_index;
                 app_strip_logic[i].effect_stage = EFFECT_STAGE_FADE_IN;
                 app_strip_logic[i].effect_timer = 0;
             }
